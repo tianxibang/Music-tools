@@ -38,7 +38,8 @@ def decode(path):
     p = subprocess.run([exe, "-nostdin", "-loglevel", "error", "-i", str(path), "-map", "0:a:0", "-f", "s16le",
                         "-ac", "2", "-ar", str(SR), "-"], capture_output=True, creationflags=NO_WINDOW)
     if p.returncode != 0 or not p.stdout:
-        raise RuntimeError(p.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or "ffmpeg failed")
+        lines = p.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise RuntimeError(lines[-1] if lines else "ffmpeg failed")
     data = p.stdout[:len(p.stdout) // FRAME * FRAME]
     return Song(path, np.frombuffer(data, dtype=np.int16).reshape(-1, 2))
 

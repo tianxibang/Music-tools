@@ -25,7 +25,24 @@ def serve():
     server.stop()
 
 
+def _clean_child_env():
+    """Keep the bundled libraries out of the tools we run (ffmpeg, opusenc, adb…).
+
+    A PyInstaller build on Linux points LD_LIBRARY_PATH at its own folder, and child processes inherit
+    that: the system ffmpeg then loads the app's copies of libavutil/libstdc++ and crashes with
+    "symbol lookup error". The app itself is unaffected, since the loader reads the variable at startup only.
+    """
+    if not getattr(sys, "frozen", False) or sys.platform != "linux":
+        return
+    orig = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+    if orig:
+        os.environ["LD_LIBRARY_PATH"] = orig
+    else:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+
+
 def main():
+    _clean_child_env()
     if "--serve" in sys.argv:
         return serve()
     if os.name == "nt":
