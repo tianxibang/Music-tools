@@ -3,6 +3,7 @@
 import time
 
 from . import art, convert, library, loudness, playlists, sync
+from .util import plural
 
 STEPS = [
     ("convert", "Convert new FLACs to Opus"),
@@ -55,8 +56,8 @@ def run(ctx, settings, steps):
             else:
                 policy = settings["sync_confirm"]
                 need_ask = policy == "always" or (policy == "deleting" and plan.to_delete)
-                msg = f"Copy {len(plan.to_copy)} file(s) to the phone"
-                msg += f" and delete {len(plan.to_delete)} file(s) from it?" if plan.to_delete else "?"
+                msg = f"Copy {plural(len(plan.to_copy), 'file')} to the phone"
+                msg += f" and delete {plural(len(plan.to_delete), 'file')} from it?" if plan.to_delete else "?"
                 if need_ask and not ctx.ask("Sync to phone", msg):
                     ctx.log("Sync skipped.", "warn")
                 elif sync.execute(ctx, plan):

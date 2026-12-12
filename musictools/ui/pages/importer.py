@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QMe
                                QTreeWidgetItem, QVBoxLayout)
 
 from ...core import importer
-from ...core.util import SETTINGS, find_tool
+from ...core.util import SETTINGS, find_tool, plural
 from .. import theme
 from ..main_window import Page
 from ..widgets import Card, LogPanel, PathPicker, Toggle, button, hbox, label, trash_file
@@ -216,7 +216,7 @@ class ImportPage(Page):
         upgrades = counts.get("upgrade", 0)
         msg = f"Import {_summary(counts)}?"
         if upgrades:
-            msg += f"\n\n{upgrades} file(s) in your library will be replaced by a better copy (the old ones go to " \
+            msg += f"\n\n{plural(upgrades, 'file')} in your library will be replaced by a better copy (the old ones go to " \
                    f"the trash; your tags are kept)."
         if QMessageBox.question(self, "Import", msg) == QMessageBox.Yes:
             self._import()

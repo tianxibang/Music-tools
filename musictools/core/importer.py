@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import convert, health, library as lib_scan, playlists, tags
 from .organize import plan_moves
-from .util import LOSSLESS_EXTS, NO_WINDOW, export_path_for, find_tool
+from .util import LOSSLESS_EXTS, NO_WINDOW, export_path_for, find_tool, plural
 
 
 ACTIONS = [
@@ -145,7 +145,7 @@ def plan(ctx, source, library_tracks, check_fakes=False):
     if check_fakes and (ffmpeg := find_tool("ffmpeg")):
         ups = [c for c in out if c.action in ("upgrade", "new") and is_lossless(c.src)]
         if ups:
-            ctx.log(f"Checking {len(ups)} lossless file(s) for signs of an MP3 source…")
+            ctx.log(f"Checking {plural(len(ups), 'lossless file')} for signs of an MP3 source…")
         for i, c in enumerate(ups, 1):
             ctx.check()
             if res := health.spectrum_cutoff(ctx, c.src.path, ffmpeg, c.src.duration):

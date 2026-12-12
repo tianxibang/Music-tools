@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
 
 from ...core.netsync import PORT, security
 from ...core.tags import FIELD_LABELS
-from ...core.util import SETTINGS
+from ...core.util import SETTINGS, plural
 from .. import theme
 from ..main_window import Page
 from ..widgets import Card, FormGrid, LogPanel, PathPicker, Toggle, button, hbox, label
@@ -75,7 +75,7 @@ class PairMainDialog(QDialog):
             item = QListWidgetItem(f"{pc['name']}   —   {pc['host']}:{pc['port']}")
             item.setData(Qt.UserRole, pc)
             self.found.addItem(item)
-        self.status.setText(f"Found {len(pcs)} PC(s)." if pcs else "Only this computer is on the network.")
+        self.status.setText(f"Found {plural(len(pcs), 'PC')}." if pcs else "Only this computer is on the network.")
         if pcs:
             self.found.setCurrentRow(0)
 
@@ -339,13 +339,13 @@ class FollowerPanel(Page):
             QMessageBox.information(self, "Use the main PC's", "Select one or more tag edits first.")
             return
         self.follower.discard_edits(ids)
-        self.log.append(f"Dropped {len(ids)} edit(s); the next sync brings back the main PC's tags.")
+        self.log.append(f"Dropped {plural(len(ids), 'edit')}; the next sync brings back the main PC's tags.")
         self.refresh()
 
     def _send(self, files, edits, force):
         def job(ctx):
             res = self.follower.send(ctx, files=files, edit_ids=edits, force=force)
-            ctx.log(f"Sent {res['sent']} item(s)" + (f", {res['conflicts']} conflict(s) to decide."
+            ctx.log(f"Sent {plural(res['sent'], 'item')}" + (f", {plural(res['conflicts'], 'conflict')} to decide."
                                                     if res["conflicts"] else "."), "ok")
             return res
 

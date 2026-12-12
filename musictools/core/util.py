@@ -287,6 +287,11 @@ def remove_empty_dirs(root):
                 pass
 
 
+def plural(n, word, many=None):
+    """'1 file', '3 files', '1,204 songs'."""
+    return f"{n:,} {word if n == 1 else many or word + 's'}"
+
+
 def human_size(n):
     for unit in ("B", "KB", "MB", "GB", "TB"):
         if abs(n) < 1024 or unit == "TB":

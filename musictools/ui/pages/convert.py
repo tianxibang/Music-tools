@@ -2,7 +2,7 @@ from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QMessageBox, QSpinBox, QComboBox
 
 from ...core import convert
-from ...core.util import SETTINGS
+from ...core.util import SETTINGS, plural
 from ..main_window import Page
 from ..widgets import Card, FormGrid, LogPanel, Toggle, button, hbox, label
 
@@ -86,12 +86,12 @@ class ConvertPage(Page):
         def done(orphans):
             if not orphans or self.dry.isChecked():
                 return
-            if QMessageBox.question(self, "Delete orphans", f"Delete these {len(orphans)} file(s) from the export?") \
+            if QMessageBox.question(self, "Delete orphans", f"Delete these {plural(len(orphans), 'file')} from the export?") \
                     == QMessageBox.Yes:
                 def delete(ctx):
                     for o in orphans:
                         o.unlink(missing_ok=True)
-                    ctx.log(f"Deleted {len(orphans)} file(s).", "ok")
+                    ctx.log(f"Deleted {plural(len(orphans), 'file')}.", "ok")
                 self.jobs.start("Deleting orphans", delete, log=self.log)
 
         self.jobs.start("Finding orphans", convert.find_orphans, SETTINGS.library, SETTINGS.opus, log=self.log,

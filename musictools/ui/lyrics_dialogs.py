@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import lyrics
-from ..core.util import SETTINGS, human_duration, reveal
+from ..core.util import SETTINGS, human_duration, plural, reveal
 from . import theme
 from .widgets import LogPanel, button, hbox, label, vbox
 
@@ -91,7 +91,7 @@ class OnlineDialog(QDialog):
             match = "  ✓ matches" if r in sure else ""
             self.list.addItem(QListWidgetItem(f"{r['artist']} – {r['title']}\n{r['album'] or '—'} · "
                                               f"{human_duration(r['duration'])} · {kind}{match}"))
-        self.status.setText(f"{len(res)} result(s)." if res else "Nothing found. Try a shorter title.")
+        self.status.setText(f"{plural(len(res), 'result')}." if res else "Nothing found. Try a shorter title.")
         if res:
             self.list.setCurrentRow(0)
 
@@ -116,7 +116,7 @@ class BulkDialog(QDialog):
         super().__init__(parent)
         self.tracks = tracks
         lay = _dialog_shell(self, "Find lyrics for many songs",
-                            f"Looks up the {len(tracks):,} song(s) in the list (narrow it down with the search and "
+                            f"Looks up the {plural(len(tracks), 'song')} in the list (narrow it down with the search and "
                             "the filter first). Sure matches are saved right away; lyrics that get replaced are "
                             "backed up first. Everything that happened is listed in the “Added online” tab, "
                             "where you can check each song and undo it.")
@@ -153,7 +153,7 @@ class FilesDialog(QDialog):
     def __init__(self, parent, tracks):
         super().__init__(parent)
         self.tracks = tracks
-        lay = _dialog_shell(self, "Lyrics files", f"For the {len(tracks):,} song(s) in the list (narrow it down "
+        lay = _dialog_shell(self, "Lyrics files", f"For the {plural(len(tracks), 'song')} in the list (narrow it down "
                             "with the search and the filter first). The Opus copies are changed the same way.")
         self.to_file = QRadioButton("Take the lyrics out of the music files, into .lrc files next to them")
         self.to_embed = QRadioButton("Put the lyrics from .lrc files into the music files")
@@ -312,7 +312,7 @@ class ReviewTab(QWidget):
     def _undo(self):
         sel = [i for i in self._selected() if i["outcome"] in (lyrics.ADDED, lyrics.REPLACED,
                                                                 lyrics.INSTRUMENTAL_FOUND)]
-        if not sel or QMessageBox.question(self, "Undo", f"Put back what {len(sel)} song(s) had before?") \
+        if not sel or QMessageBox.question(self, "Undo", f"Put back what {plural(len(sel), 'song')} had before?") \
                 != QMessageBox.Yes:
             return
         for i in sel:

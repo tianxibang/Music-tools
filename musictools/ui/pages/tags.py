@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
                                QVBoxLayout, QWidget, QMessageBox)
 
 from ...core import organize, tags
-from ...core.util import SETTINGS
+from ...core.util import SETTINGS, plural
 from .. import theme
 from ..main_window import Page
 from ..widgets import (CoverLabel, FormGrid, LogPanel, TrackModel, button, hbox, label, search_box,
@@ -111,7 +111,7 @@ class RenameDialog(TemplateDialog):
             except ValueError:
                 new = dst.name
             rows.append((src.name, new))
-        self.fill(rows, f"{len(self.moves)} of {len(self.tracks())} file(s) would be renamed.")
+        self.fill(rows, f"{len(self.moves)} of {plural(len(self.tracks()), 'file')} would be renamed.")
         self.ok.setEnabled(bool(self.moves))
 
 
@@ -142,7 +142,7 @@ class ParseDialog(TemplateDialog):
             self.fill([], f"Pattern error: {e}")
             self.ok.setEnabled(False)
             return
-        self.fill(rows, f"{len(self.changes)} of {len(tracks)} file(s) would change (“·” = unchanged).")
+        self.fill(rows, f"{len(self.changes)} of {plural(len(tracks), 'file')} would change (“·” = unchanged).")
         self.ok.setEnabled(bool(self.changes))
 
 
@@ -326,7 +326,7 @@ class TagsPage(Page):
                     ctx.log(f"  {t.path.name}: {e}", "error")
                 ctx.progress(i, len(sel), f"Saving {i} / {len(sel)}")
             what = ", ".join(tags.FIELD_LABELS[k].lower() for k in changes) + (" cover" if cover else "")
-            ctx.log(f"Saved {what.strip(', ')} for {len(sel)} track(s).", "ok")
+            ctx.log(f"Saved {what.strip(', ')} for {plural(len(sel), 'track')}.", "ok")
             return [t.path for t in sel]
 
         def done(paths):
@@ -370,7 +370,7 @@ class TagsPage(Page):
                 except Exception as e:
                     ctx.log(f"  {t.path.name}: {e}", "error")
                 ctx.progress(i, len(changes))
-            ctx.log(f"Updated tags of {len(changes)} file(s).", "ok")
+            ctx.log(f"Updated tags of {plural(len(changes), 'file')}.", "ok")
             return [t.path for t, _ in changes]
 
         self.jobs.start("Tags from names", job, log=self.log, on_done=lambda p: self.store.reread(p or []))

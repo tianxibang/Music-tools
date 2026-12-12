@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .util import LOSSLESS_EXTS, SETTINGS, find_tool
+from .util import LOSSLESS_EXTS, SETTINGS, find_tool, plural
 
 KINDS = ["Corrupt", "Lossy source", "Duplicate", "Possible duplicate", "Missing tags", "No cover art",
          "Low quality", "Unreadable"]
@@ -220,7 +220,7 @@ def lossy_label(cutoff):
 def check(ctx, tracks, decode=False, spectrum=False, jobs=4):
     ctx.log(f"Checking {len(tracks)} files…")
     issues = quick_checks(tracks)
-    ctx.log(f"Tags, art and duplicates: {len(issues)} issue(s).")
+    ctx.log(f"Tags, art and duplicates: {plural(len(issues), 'issue')}.")
     if not (decode or spectrum):
         return issues
 

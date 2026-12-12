@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
 
 from ...core import health, playlists
 from ...core.jobs import Context
-from ...core.util import LOSSLESS_EXTS, SETTINGS, human_duration, human_size, opus_path_for, reveal
+from ...core.util import LOSSLESS_EXTS, SETTINGS, human_duration, human_size, opus_path_for, plural, reveal
 from .. import theme
 from ..main_window import Page
 from ..widgets import Card, LogPanel, Toggle, button, hbox, label, trash_file as _trash
@@ -103,7 +103,7 @@ class DuplicatesDialog(QDialog):
     def _update(self, *_):
         paths = self.chosen()
         size = sum(p.stat().st_size for p in paths if p.exists())
-        self.count.setText(f"{len(paths)} file(s) ticked, {human_size(size)}")
+        self.count.setText(f"{plural(len(paths), 'file')} ticked, {human_size(size)}")
         self.ok.setText(f"Move {len(paths)} to trash")
         self.ok.setEnabled(bool(paths))
         for top, children in self.groups:
@@ -212,7 +212,7 @@ class HealthPage(Page):
         self._apply_filter()
         files = len({i.path for i in self.issues})
         self.summary.setText("No problems found — nice library!" if not self.issues
-                             else f"{len(self.issues)} issue(s) in {files} file(s)")
+                             else f"{plural(len(self.issues), 'issue')} in {plural(files, 'file')}")
 
     def _apply_filter(self):
         kind = self.filter.currentData()
@@ -289,7 +289,7 @@ class HealthPage(Page):
             return
         if changed := playlists.drop(library, trashed):
             playlists.export(Context(), library, opus)
-            self.log.append(f"Removed them from {changed} playlist(s).")
+            self.log.append(f"Removed them from {plural(changed, 'playlist')}.")
         # Drop the trashed files and recount duplicates among what's left
         self.tracks = [t for t in self.tracks if t.path not in trashed]
         if self.store.loaded_once:
@@ -298,7 +298,7 @@ class HealthPage(Page):
         dup_kinds = ("Duplicate", "Possible duplicate")
         self._show([i for i in self.issues if i.path not in trashed and i.kind not in dup_kinds]
                    + health.duplicate_issues(self.tracks))
-        msg = f"Moved {len(trashed)} duplicate(s) to the trash."
+        msg = f"Moved {plural(len(trashed), 'duplicate')} to the trash."
         if failed:
             msg += f" {len(failed)} couldn't be moved — see the log."
         self.log.append(msg, "warn" if failed else "info")

@@ -29,7 +29,7 @@ from mutagen.id3 import ID3, USLT, ID3NoHeaderError
 from mutagen.mp4 import MP4
 
 from .jobs import Cancelled
-from .util import SETTINGS, export_path_for
+from .util import SETTINGS, export_path_for, plural
 
 SAVE_MODES = {"embed": "In the music file", "file": "In a .lrc file next to it", "both": "Both"}
 KIND_LABELS = {"": "—", "instrumental": "Instrumental", "plain": "Plain", "lines": "Synced",
@@ -879,7 +879,7 @@ def fetch_many(ctx, tracks, want="missing", mode="embed", library=None, opus=Non
                 "warn" if outcome == UNSURE else "muted")
     history.save()
     if skipped:
-        ctx.log(f"Skipped {skipped} song(s) looked up in the last {SETTINGS['lyrics_recheck_days']} days without a sure match "
+        ctx.log(f"Skipped {plural(skipped, 'song')} looked up in the last {SETTINGS['lyrics_recheck_days']} days without a sure match "
                 "(see the Added online tab).", "muted")
     return counts
 

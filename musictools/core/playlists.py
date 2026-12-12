@@ -4,7 +4,7 @@ to <opus>/Playlists pointing at the Opus files, which then sync to the phone lik
 import os
 from pathlib import Path
 
-from .util import SETTINGS, export_path_for, safe_filename
+from .util import SETTINGS, export_path_for, plural, safe_filename
 
 def folder(library):
     return Path(library) / SETTINGS["playlists_folder"]
@@ -90,12 +90,12 @@ def export(ctx, library, opus):
         target = out_dir / f"{pl.stem}.m3u8"
         save(target, tracks)
         written.add(target)
-        ctx.log(f"  {pl.stem}: {len(tracks)} track(s)" + (f", {missing} not converted yet" if missing else ""),
+        ctx.log(f"  {pl.stem}: {plural(len(tracks), 'track')}" + (f", {missing} not converted yet" if missing else ""),
                 "ok" if not missing else "warn")
     if out_dir.is_dir():
         for old in out_dir.glob("*.m3u8"):
             if old not in written:
                 old.unlink()
                 ctx.log(f"  removed old export {old.name}", "warn")
-    ctx.log(f"Exported {len(pls)} playlist(s) to {out_dir}." if pls else "No playlists to export.", "ok")
+    ctx.log(f"Exported {plural(len(pls), 'playlist')} to {out_dir}." if pls else "No playlists to export.", "ok")
     return len(pls)

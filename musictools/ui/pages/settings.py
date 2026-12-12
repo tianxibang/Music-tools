@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog
 
 from ...core import update
 from ...core.options import BY_KEY, OPTIONS, SECTIONS
-from ...core.util import APP_NAME, APP_VERSION, DEFAULTS, SETTINGS, find_tool
+from ...core.util import APP_NAME, APP_VERSION, DEFAULTS, SETTINGS, find_tool, plural
 from ..main_window import Page
 from ..update_dialog import KIND_NAMES, check_now
 from ..widgets import Card, PathPicker, Toggle, button, hbox, label, search_box
@@ -274,7 +274,7 @@ class SettingsPage(Page):
         if "library" in values and not os.path.isdir(str(values["library"])):
             values.pop("library")
         self.apply(values)
-        QMessageBox.information(self, "Import settings", f"{len(values)} setting(s) imported.")
+        QMessageBox.information(self, "Import settings", f"{plural(len(values), 'setting')} imported.")
 
     def check_updates(self):
         self.check_btn.setEnabled(False)

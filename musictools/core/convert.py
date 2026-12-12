@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from . import lyrics, tags
-from .util import audio_files, converts_to_opus, copy_path_for, find_tool, opus_path_for, stream_info
+from .util import audio_files, converts_to_opus, copy_path_for, find_tool, opus_path_for, plural, stream_info
 
 # What opusenc decodes itself; everything else goes through ffmpeg
 OPUSENC_INPUTS = {".flac", ".wav", ".aiff", ".aif"}
@@ -51,7 +51,7 @@ def copy_lossy(ctx, library, opus):
         os.replace(tmp, dst)
         done.append(dst)
     if done:
-        ctx.log(f"Copied {len(done)} small MP3/AAC file(s) into the export as they are.", "ok")
+        ctx.log(f"Copied {plural(len(done), 'small MP3/AAC file')} into the export as they are.", "ok")
     return done
 
 
@@ -133,7 +133,7 @@ def convert(ctx, library, opus, bitrate=128, jobs=4, dry=False):
 def copy_lyrics(ctx, library, opus):
     """.lrc files next to library songs go next to their copies in the export as well."""
     if n := lyrics.copy_sidecars(library, opus, plan(library, opus) + lossy_plan(library, opus)):
-        ctx.log(f"Copied {n} lyrics file(s) (.lrc) into the export.", "ok")
+        ctx.log(f"Copied {plural(n, 'lyrics file')} (.lrc) into the export.", "ok")
 
 
 def encode(ctx, kind, exe, f, out, bitrate=128, part=".part"):
@@ -184,7 +184,7 @@ def find_orphans(ctx, library, opus):
     if not orphans:
         ctx.log("Nothing to prune — every file in the export has its source in the library.", "ok")
     else:
-        ctx.log(f"{len(orphans)} file(s) in the export have no source in the library (or an outdated format):")
+        ctx.log(f"{plural(len(orphans), 'file')} in the export have no source in the library (or an outdated format):")
         for o in orphans:
             ctx.log(f"  {o.relative_to(opus)}")
     return orphans

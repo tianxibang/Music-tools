@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem
 from ..core import library, pipeline
 from ..core.jobs import EXCLUSIVE
 from ..core.tags import read_track
-from ..core.util import APP_NAME, APP_VERSION, AUDIO_EXTS, SETTINGS
+from ..core.util import APP_NAME, APP_VERSION, AUDIO_EXTS, SETTINGS, plural
 from . import icons, theme
 from .widgets import JobManager, PageHeader, label
 
@@ -362,11 +362,11 @@ class MainWindow(QMainWindow):
         steps = ["convert", "art", "loudness", "playlists"] + (["sync"] if SETTINGS["watch_sync"] else [])
         from .pages.dashboard import DashboardPage
         dash = self.page(DashboardPage)
-        self.watch_status = f"{len(pending)} new file(s) — running pipeline…"
+        self.watch_status = f"{plural(len(pending), 'new file')} — running pipeline…"
         self._watch_changed()
 
         def done(_):
-            self.watch_status = f"Processed {len(pending)} new file(s) at {time.strftime('%H:%M')}"
+            self.watch_status = f"Processed {plural(len(pending), 'new file')} at {time.strftime('%H:%M')}"
             self._watch_changed()
             self.store.reload()
             dash.refresh()

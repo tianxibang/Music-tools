@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QComboBox, QGridLayout, QMessageBox, QRadioButton, QTabWidget, QWidget
 
 from ...core import library, organize
-from ...core.util import SETTINGS, human_duration, human_size
+from ...core.util import SETTINGS, human_duration, human_size, plural
 from ..main_window import Page
 from ..widgets import (BarList, Card, FormGrid, LogPanel, PathPicker, StatCard, Toggle, button, hbox, label, vbox)
 from .tags import preview_table
@@ -77,7 +77,7 @@ class OrganizePage(Page):
         s["avg_bitrate"].set(f"{st['avg_bitrate']:,} kbps")
         for key, bars in self.bars.items():
             bars.set(st[key])
-        self.info_extra.setText(f"{st['no_art']} track(s) without cover art · {st['other_files']} non-audio file(s) "
+        self.info_extra.setText(f"{plural(st['no_art'], 'track')} without cover art · {plural(st['other_files'], 'non-audio file')} "
                                 f"({human_size(st['other_size'])})")
         self.log.append(f"Analyzed {st['tracks']} tracks.", "ok")
 
@@ -146,7 +146,7 @@ class OrganizePage(Page):
         for r, (a, b) in enumerate(self.moves[:2000]):
             self.sort_table.setItem(r, 0, QTableWidgetItem(a.relative_to(src).as_posix()))
             self.sort_table.setItem(r, 1, QTableWidgetItem(b.relative_to(dest).as_posix()))
-        self.sort_summary.setText(f"{len(self.moves)} file(s) would be {'copied' if self.mode_copy.isChecked() else 'moved'}."
+        self.sort_summary.setText(f"{plural(len(self.moves), 'file')} would be {'copied' if self.mode_copy.isChecked() else 'moved'}."
                                   if self.moves else "Everything is already where the pattern puts it.")
         self.sort_apply.setEnabled(bool(self.moves))
         self.log.append(self.sort_summary.text())
@@ -158,7 +158,7 @@ class OrganizePage(Page):
         src = Path(self.sort_src.text())
         is_library = src.resolve() == SETTINGS.library.resolve()
         mirror = not copy and is_library and self.sort_mirror.isChecked()
-        if QMessageBox.question(self, "Sorter", f"{'Copy' if copy else 'Move'} {len(self.moves)} file(s)?") \
+        if QMessageBox.question(self, "Sorter", f"{'Copy' if copy else 'Move'} {plural(len(self.moves), 'file')}?") \
                 != QMessageBox.Yes:
             return
         moves = self.moves
@@ -199,7 +199,7 @@ class OrganizePage(Page):
                                    f"{n} files out of all its subfolders?", QMessageBox.Yes | QMessageBox.No) \
                     != QMessageBox.Yes:
                 return
-        elif not dry and QMessageBox.question(self, "Flatten", f"Move {n} file(s) from the subfolders of\n{target}\n"
+        elif not dry and QMessageBox.question(self, "Flatten", f"Move {plural(n, 'file')} from the subfolders of\n{target}\n"
                                               "into that folder?") != QMessageBox.Yes:
             return
         SETTINGS["flatten"] = str(target)

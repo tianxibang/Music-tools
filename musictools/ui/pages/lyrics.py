@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication
 
 from ...core import lyrics
 from ...core.jobs import EXCLUSIVE
-from ...core.util import SETTINGS, human_duration
+from ...core.util import SETTINGS, human_duration, plural
 from .. import audio, icons, theme
 from ..lyrics_dialogs import BulkDialog, FilesDialog, OnlineDialog, ReviewTab
 from ..lyrics_widgets import ADLIB, MIN_LINE, MIN_WORD, VOICE_NAMES, Preview, Timeline, adlib_end, voice_colors
@@ -1249,7 +1249,7 @@ class LyricsPage(Page):
             on_saved = lambda p, old, new: self.win.follower.record_tag_edit(p, {"lyrics": old}, {"lyrics": new})  # noqa: E731
 
         def job(ctx):
-            ctx.log(f"Looking up lyrics on LRCLIB for {len(tracks)} song(s)…", "head")
+            ctx.log(f"Looking up lyrics on LRCLIB for {plural(len(tracks), 'song')}…", "head")
             counts = lyrics.fetch_many(ctx, tracks, want, mode, lib, opus, on_saved=on_saved)
             ctx.log(_summary(counts) or "Nothing to do: the songs already have lyrics.", "ok")
             return counts
@@ -1292,7 +1292,7 @@ class LyricsPage(Page):
                 except Exception as e:
                     ctx.log(f"  {t.path.name}: {e}", "error")
             where = ".lrc files" if to == "file" else "the music files"
-            ctx.log(f"Moved the lyrics of {moved} song(s) into {where}.", "ok")
+            ctx.log(f"Moved the lyrics of {plural(moved, 'song')} into {where}.", "ok")
             return moved
 
         def done(_):

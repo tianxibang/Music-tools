@@ -4,7 +4,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from . import tags
-from .util import SETTINGS, converts_to_opus, find_tool, opus_path_for
+from .util import SETTINGS, converts_to_opus, find_tool, opus_path_for, plural
 
 RG_REF = -18.0    # ReplayGain 2 reference loudness (LUFS)
 R128_REF = -23.0  # Opus R128_TRACK_GAIN reference (RFC 7845)
@@ -57,7 +57,7 @@ def tag_library(ctx, tracks, library, opus, force=False, jobs=4):
         ctx.log("ffmpeg is needed to measure loudness. Install it or set its path in Settings.", "error")
         return 0
 
-    ctx.log(f"{len(work)} track(s) need loudness tags.")
+    ctx.log(f"{plural(len(work), 'track')} need loudness tags.")
 
     def one(t, o, need_flac, need_opus):
         if ctx.cancelled:
@@ -87,7 +87,7 @@ def tag_library(ctx, tracks, library, opus, force=False, jobs=4):
             ok += bool(fut.result())
             ctx.progress(i, len(work), f"Loudness {i} / {len(work)}")
     ctx.check()
-    ctx.log(f"Loudness tags written for {ok} track(s).", "ok")
+    ctx.log(f"Loudness tags written for {plural(ok, 'track')}.", "ok")
     return ok
 
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import lyrics, playlists
 from .tags import render, write_tags
-from .util import converts_to_opus, copy_path_for, export_path_for, opus_path_for, remove_empty_dirs
+from .util import converts_to_opus, copy_path_for, export_path_for, opus_path_for, plural, remove_empty_dirs
 
 
 def plan_moves(tracks, dest_root, template):
@@ -65,7 +65,7 @@ def apply_moves(ctx, moves, copy=False, library=None, opus=None):
     if mirror and not copy and done:
         n = playlists.remap(library, done)
         if n:
-            ctx.log(f"Updated {n} playlist(s) with the new file names.")
+            ctx.log(f"Updated {plural(n, 'playlist')} with the new file names.")
         remove_empty_dirs(library)
         remove_empty_dirs(opus)
     return done
@@ -121,5 +121,5 @@ def flatten(ctx, target, dry=False):
         ctx.progress(i, len(nested))
     if not dry:
         remove_empty_dirs(target)
-    ctx.log(f"{'Would move' if dry else 'Moved'} {moved} file(s)"
+    ctx.log(f"{'Would move' if dry else 'Moved'} {plural(moved, 'file')}"
             + (f", skipped {clashes} because a file with that name already exists." if clashes else "."), "ok")

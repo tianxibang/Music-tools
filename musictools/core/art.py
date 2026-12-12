@@ -7,7 +7,7 @@ import urllib.parse
 import urllib.request
 
 from . import tags
-from .util import APP_NAME, APP_VERSION, SETTINGS, converts_to_opus, opus_path_for
+from .util import APP_NAME, APP_VERSION, SETTINGS, converts_to_opus, opus_path_for, plural
 
 USER_AGENT = f"{APP_NAME.replace(' ', '')}/{APP_VERSION} (personal music library tool)"
 _last_mb_request = 0.0
@@ -77,7 +77,7 @@ def fetch_missing(ctx, tracks, library, opus):
     albums = {}
     for t in missing:
         albums.setdefault((t.tag("albumartist") or t.artist, t.album or t.title), []).append(t)
-    ctx.log(f"{len(missing)} track(s) without art across {len(albums)} album(s). Looking them up on MusicBrainz…")
+    ctx.log(f"{plural(len(missing), 'track')} without art across {plural(len(albums), 'album')}. Looking them up on MusicBrainz…")
     found = 0
     for i, ((artist, album), group) in enumerate(albums.items(), 1):
         ctx.check()
@@ -100,9 +100,9 @@ def fetch_missing(ctx, tracks, library, opus):
                 found += 1
             except Exception as e:
                 ctx.log(f"  couldn't embed into {t.path.name}: {e}", "error")
-        ctx.log(f"  ✓ {artist} – {album}  ({len(group)} track(s))", "ok")
+        ctx.log(f"  ✓ {artist} – {album}  ({plural(len(group), 'track')})", "ok")
     ctx.progress(len(albums), len(albums))
-    ctx.log(f"Added cover art to {found} track(s).", "ok")
+    ctx.log(f"Added cover art to {plural(found, 'track')}.", "ok")
     return found
 
 
@@ -123,6 +123,6 @@ def copy_to_opus(ctx, tracks, library, opus):
         except Exception as e:
             ctx.log(f"  {o.name}: {e}", "error")
     ctx.progress(len(pairs), len(pairs))
-    ctx.log(f"Copied cover art into {copied} Opus file(s)." if copied else "All Opus files already have cover art.",
+    ctx.log(f"Copied cover art into {plural(copied, 'Opus file')}." if copied else "All Opus files already have cover art.",
             "ok")
     return copied

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QInputDialo
                                QListWidgetItem, QMessageBox, QVBoxLayout)
 
 from ...core import sync
-from ...core.util import SETTINGS
+from ...core.util import SETTINGS, plural
 from .. import icons, theme
 from ..main_window import Page
 from ..widgets import Card, FormGrid, LogPanel, Toggle, button, hbox, label
@@ -167,7 +167,7 @@ class SyncPage(Page):
             self.dev_status.setText("No devices. Plug the phone in with USB debugging enabled, or pair over Wi-Fi.")
         else:
             ready = sum(d.ready for d in devs)
-            self.dev_status.setText(f"{ready} ready device(s)." + ("" if ready else
+            self.dev_status.setText(f"{plural(ready, 'ready device')}." + ("" if ready else
                                     " Unlock the phone and accept the USB debugging prompt."))
         if self.dev_list.currentItem() is None:
             for i in range(self.dev_list.count()):
@@ -249,8 +249,8 @@ class SyncPage(Page):
             if preview:
                 ctx.log("(preview only — nothing was changed)", "muted")
                 return
-            msg = f"Copy {len(plan.to_copy)} file(s) to the phone"
-            msg += f" and delete {len(plan.to_delete)} file(s) from it?" if plan.to_delete else "?"
+            msg = f"Copy {plural(len(plan.to_copy), 'file')} to the phone"
+            msg += f" and delete {plural(len(plan.to_delete), 'file')} from it?" if plan.to_delete else "?"
             if (policy == "always" or (policy == "deleting" and plan.to_delete)) and not ctx.ask("Sync", msg):
                 ctx.log("Cancelled.", "warn")
                 return
