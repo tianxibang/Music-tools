@@ -2,6 +2,29 @@
 
 Downloads for every version are on the [Releases](https://github.com/tianxibang/Music-tools/releases) page.
 
+## 4.2.1: Sharing lyrics, and fixes (2026-12-12)
+
+### Fixes
+- **Linux packages and the portable Linux build:** ffmpeg, opusenc and adb could crash with "symbol lookup error",
+  because they picked up the app's own bundled libraries. Converting, the lyrics editor's waveform and phone sync
+  over adb work again there.
+- **Sync page:** the sync server, paired devices and "Sent from your devices" now show whichever way the phone
+  syncs, so another computer can be paired when the phone uses USB / Wi-Fi debugging.
+- The Dashboard's **Devices** card (was "Phone") counts phones and computers as devices, and the texts about the
+  sync server no longer say it's only for the phone. Links to the old "Phone" page now point to **Sync**.
+- In USB / Wi-Fi debugging mode, the Dashboard shows the phone picked on the Sync page, not just the first one.
+- "Also sync to the phone" in the watch folder is greyed out when the phone app syncs by itself.
+- A sync server that can't start is no longer retried at every launch.
+- Counts read properly: "1 file", "3 files" instead of "file(s)".
+
+### Lyrics
+- **Share on LRCLIB:** the new **Share…** button publishes the lyrics in the editor on LRCLIB, so other people
+  and apps find them. No account needed. You see what will be shared first; word timings, singer marks, ad-libs
+  and titles are left out, since LRCLIB doesn't have them. Shared lyrics can't be edited or removed afterwards.
+- **Titles like [Chorus] or [Verse 2]** stay in the lyrics as titles: they never get a time, and Enter skips them
+  while you tap.
+- While tapping, the preview shows the line Enter times next and the one after it, with the part it starts.
+
 ## 4.2: Updates and installers (2026-11-13)
 
 ### Updates from inside the app
