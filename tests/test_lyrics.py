@@ -401,3 +401,35 @@ def test_fetch_many_lists_failures_and_stops(tmp_path):
     counts = lyrics.fetch_many(Context(), [_Track(p, "Band", p.stem) for p in songs], history=history,
                                search=limited)
     assert counts["error"] == 1 and counts["stopped"].startswith("LRCLIB says")    # failed ones are retried
+
+
+def test_headings_are_titles_not_sung_lines():
+    from musictools.core.lyrics import is_heading, parse, serialize
+    assert is_heading("[Chorus]") and is_heading(" [Verse 2: Both] ") and is_heading("[ti:Song]")
+    assert not is_heading("(Chorus)") and not is_heading("[Chorus] la la") and not is_heading("oh [yeah] oh")
+    doc = parse("[Verse 1]\nfirst line\n[Chorus]\nsecond line")
+    doc.lines[1].start, doc.lines[3].start = 1.0, 5.0
+    assert serialize(doc).splitlines() == ["[Verse 1]", "[00:01.00]first line", "[Chorus]", "[00:05.00]second line"]
+
+
+def test_for_lrclib():
+    import hashlib
+
+    import pytest
+
+    from musictools.core.lyrics import _solve_challenge, for_lrclib, parse
+    doc = parse("[Verse 1]\nfirst line\n\n\n\n[Chorus]\nsecond line")
+    assert for_lrclib(doc) == ("first line\n\nsecond line", "")
+    doc.lines[1].start = 1.0
+    with pytest.raises(ValueError):
+        for_lrclib(doc)
+    doc.lines[3].start, doc.lines[3].end = 5.0, 8.5
+    doc.lines[3].voice = "v2"
+    assert for_lrclib(doc) == ("first line\n\nsecond line",
+                               "[00:01.00]first line\n[00:05.00]second line\n[00:08.50]")
+    doc = parse("[00:01.00]one\n[00:02.00]two\n[00:03.00]\n[00:10.00]three")
+    assert for_lrclib(doc)[0] == "one\ntwo\n\nthree"     # a pause in the singing starts a new part
+    doc.instrumental = True
+    assert for_lrclib(doc) == ("", "")
+    nonce = _solve_challenge("abc", "0000ff" + "00" * 29)
+    assert hashlib.sha256(f"abc{nonce}".encode()).digest() <= bytes.fromhex("0000ff" + "00" * 29)

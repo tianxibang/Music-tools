@@ -174,6 +174,9 @@ class LyricsPage(Page):
             lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.online_btn = button("Find online…", icon="search", tip="Look the lyrics up on LRCLIB")
         self.online_btn.clicked.connect(self.find_online)
+        self.publish_btn = button("Share…", icon="up", tip="Publish these lyrics on LRCLIB, so everyone (and every "
+                                  "app that uses LRCLIB) can find them")
+        self.publish_btn.clicked.connect(self.publish)
         self.instrumental = QCheckBox("Instrumental")
         self.instrumental.setToolTip("A song without words: it's marked as such ([instrumental:true]) instead of "
                                      "counting as missing lyrics")
@@ -215,7 +218,7 @@ class LyricsPage(Page):
         self.tabs.addTab(self.lrc, "LRC")
         self.tabs.currentChanged.connect(self._tab_changed)
         corner = QWidget()
-        corner.setLayout(hbox(self.instrumental, 10, self.online_btn, margins=(0, 0, 0, 6)))
+        corner.setLayout(hbox(self.instrumental, 10, self.online_btn, self.publish_btn, margins=(0, 0, 0, 6)))
         self.tabs.setCornerWidget(corner, Qt.TopRightCorner)
         lay.addWidget(self.tabs, 1)
         return panel
@@ -302,7 +305,7 @@ class LyricsPage(Page):
         split = QSplitter(Qt.Vertical)
         split.addWidget(self.preview)
         split.addWidget(self.table)
-        split.setSizes([100, 320])
+        split.setSizes([150, 270])
         split.setChildrenCollapsible(False)
         tab.setLayout(vbox(top, split, tools, self.timeline, self.timeline.scrollbar, hbox(self.status, None),
                            keys, spacing=8, margins=(0, 10, 0, 0)))
@@ -419,8 +422,11 @@ class LyricsPage(Page):
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.cursor = self.wcursor = 0
-        for w in (self.online_btn, self.save_btn, self.remove_btn, self.tabs, self.save_mode, self.instrumental):
+        for w in (self.online_btn, self.publish_btn, self.save_btn, self.remove_btn, self.tabs, self.save_mode,
+                  self.instrumental):
             w.setEnabled(track is not None)
+        if self.publish_btn.text() != "Share…":     # still sharing the previous song
+            self.publish_btn.setEnabled(False)
         if track is None:
             self.song_title.setText("Pick a song")
             self.song_sub.setText("Choose a song on the left to write or sync its lyrics.")
@@ -437,7 +443,7 @@ class LyricsPage(Page):
         self.song_sub.setText(f"{track.artist or 'Unknown artist'} · {human_duration(track.duration)} · {what}")
         self._replace_doc(doc, undoable=False)
         self.loaded_text = lyrics.serialize(doc) if text.strip() else ""
-        self.cursor = next((i for i, l in enumerate(doc.lines) if l.start is None), 0)
+        self.cursor = self._first_untimed(doc)
         self.timeline.duration = 0
         self.timeline.message = "Loading the audio…"
         self.timeline.update()
@@ -661,6 +667,7 @@ class LyricsPage(Page):
 
     def _mark_rows(self, current=None):
         """♪ marks the line playing now, › the next one Enter will time."""
+        self._skip_headings()
         blocked = self.table.blockSignals(True)
         cursor_line = self.doc.lines[self.cursor] if self.cursor < len(self.doc.lines) else None
         for r, (l, b) in enumerate(self._rows):
@@ -813,7 +820,7 @@ class LyricsPage(Page):
             pos = self.player.position()
         self.time_label.setText(f"{lyrics.stamp(pos)} / {lyrics.stamp(self.player.duration)}")
         self.timeline.set_playhead(pos, self.player.playing)
-        self.preview.set_time(self.doc, pos)
+        self.preview.set_time(self.doc, pos, self._tap_state())
         current = None
         timed = self.doc.timed()
         for i, l in enumerate(timed):
@@ -897,8 +904,26 @@ class LyricsPage(Page):
     def _now(self):
         return max(0.0, self.player.position() - self.delay.value())
 
+    @staticmethod
+    def _first_untimed(doc):
+        return next((i for i, l in enumerate(doc.lines) if l.start is None and not lyrics.is_heading(l.text)), 0)
+
+    def _skip_headings(self, step=1):
+        """Keep the tap cursor off titles like [Chorus]: Enter skips them (step -1: looking back)."""
+        lines = self.doc.lines
+        while 0 <= self.cursor < len(lines) and lyrics.is_heading(lines[self.cursor].text):
+            self.cursor += step
+        if self.cursor < 0:
+            self.cursor = 0
+            self._skip_headings()
+
+    def _tap_state(self):
+        return self.cursor, self.wcursor, bool(self.mode.currentData())
+
     def _say_next(self):
         """Show what the next Enter will time, and keep that line in view."""
+        self._skip_headings()
+        self.preview.set_time(self.doc, self.player.position(), self._tap_state())
         lines = self.doc.lines
         if self.cursor >= len(lines):
             if lines:
@@ -920,6 +945,7 @@ class LyricsPage(Page):
         self.status.setText(f"{msg}   ·   {getattr(self, 'next_text', '')}".strip(" ·"))
 
     def tap(self):
+        self._skip_headings()
         lines = self.doc.lines
         if self.cursor >= len(lines):
             self.status.setText("Every line has a time. Click a line to tap again from there.")
@@ -1013,6 +1039,7 @@ class LyricsPage(Page):
             self.wcursor -= 1
         elif self.cursor > 0:
             self.cursor -= 1      # in word mode the whole line is tapped again
+            self._skip_headings(-1)
         line = self.doc.lines[self.cursor] if self.cursor < len(self.doc.lines) else None
         if line is not None and line.start is not None:
             self.seek(max(0.0, line.start - 3))
@@ -1083,7 +1110,70 @@ class LyricsPage(Page):
             return
         doc = lyrics.parse(dlg.text)
         self._replace_doc(doc)
-        self.cursor = next((i for i, l in enumerate(doc.lines) if l.start is None), 0)
+        self.cursor = self._first_untimed(doc)
+
+    def publish(self):
+        """Share the lyrics as they are in the editor on LRCLIB."""
+        if not self.track:
+            return
+        self._flush()
+        t = self.track
+        missing = [name for name, v in (("title", t.tag("title")), ("artist", t.artist), ("album", t.album)) if not v]
+        if missing:
+            QMessageBox.information(self, "Share on LRCLIB", f"LRCLIB needs the song's {' and '.join(missing)}. "
+                                    "Fill in the tags in the Tag editor first.")
+            return
+        duration = self.song.duration if self.song else t.duration
+        if not 1 <= (duration or 0) <= 3600:
+            QMessageBox.information(self, "Share on LRCLIB", "LRCLIB only takes songs between 1 second and an hour "
+                                    "long (and the length of this one isn't known yet).")
+            return
+        if not self.doc.instrumental and not any(not lyrics.is_heading(l.text) for l in self.doc.lines):
+            QMessageBox.information(self, "Share on LRCLIB", "There are no lyrics to share. (For a song without "
+                                    "words, tick Instrumental first.)")
+            return
+        try:
+            plain, synced = lyrics.for_lrclib(self.doc)
+        except ValueError as e:
+            QMessageBox.information(self, "Share on LRCLIB", f"Finish syncing first: {e}\n\nOr remove all the times "
+                                    "(Clear times) to share them as plain lyrics.")
+            return
+        what = ("as an instrumental (no lyrics)" if self.doc.instrumental else
+                f"synced line by line ({synced.count(chr(10)) + 1} timed lines)" if synced else "as plain lyrics")
+        left_out = [x for x, has in (
+            ("word timings", self.doc.kind == "words"),
+            ("singer marks", self.doc.duet),
+            ("ad-libs", any(l.bg for l in self.doc.lines)),
+            ("titles like [Chorus]", any(lyrics.is_heading(l.text) for l in self.doc.lines))) if has]
+        from html import escape
+        msg = (f"<b>{escape(t.title)}</b> · {escape(t.artist)} · {escape(t.album)} · "
+               f"{lyrics.stamp(duration)[:5]}<br>Shared {what}."
+               + (f"<br>Left out, since LRCLIB doesn't have them: {', '.join(left_out)}." if left_out else "")
+               + "<br><br>LRCLIB is public: anyone can download these lyrics, and apps (Poweramp, LRCGET…) "
+               "will offer them for this song. <b>They can't be edited or removed afterwards</b>; sharing again "
+               "adds a newer version.<br><br>LRCLIB asks for a moment of number crunching instead of an account, "
+               "so this can take up to a minute.")
+        box = QMessageBox(QMessageBox.Question, "Share on LRCLIB", msg, QMessageBox.Cancel, self)
+        box.setTextFormat(Qt.RichText)
+        ok = box.addButton("Share", QMessageBox.AcceptRole)
+        box.exec()
+        if box.clickedButton() is not ok:
+            return
+        self.publish_btn.setEnabled(False)
+        self.publish_btn.setText("Sharing…")
+        self.win.statusBar().showMessage(f"Sharing the lyrics of {t.title} on LRCLIB…")
+        title, artist, album = t.tag("title"), t.artist, t.album
+        self.bg.run(lambda: lyrics.publish_lrclib(title, artist, album, duration, plain, synced),
+                    lambda res: self._published(title, res))
+
+    def _published(self, title, res):
+        self.publish_btn.setText("Share…")
+        self.publish_btn.setEnabled(self.track is not None)
+        if isinstance(res, Exception):
+            self.win.statusBar().clearMessage()
+            QMessageBox.warning(self, "Share on LRCLIB", f"Couldn't share the lyrics of “{title}”:\n{res}")
+            return
+        self.win.statusBar().showMessage(f"Shared the lyrics of {title} on LRCLIB. Thanks!", 8000)
 
     def remove(self):
         if not self.track or QMessageBox.question(

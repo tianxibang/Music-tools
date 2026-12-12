@@ -5,7 +5,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QScrollBar, QWidget
 
-from ..core.lyrics import stamp
+from ..core.lyrics import is_heading, stamp
 from ..core.util import SETTINGS
 from . import theme
 from .audio import PEAK_BIN, SR
@@ -687,17 +687,42 @@ def _move_start(line, t):
 
 class Preview(QWidget):
     """How the lyrics will look while the song plays: the current line lit up (word by word when timed),
-    duets split left and right, ad-libs under the line they belong to."""
+    duets split left and right, ad-libs under the line they belong to. While lines are still being tapped,
+    the line Enter times next (and the one after it) is shown at the bottom, so you can read ahead."""
 
     def __init__(self):
         super().__init__()
         self.doc = None
         self.t = 0.0
-        self.setMinimumHeight(96)
+        self.tap = None             # (line index, word index, word by word): what Enter times next
+        self.setMinimumHeight(140)
 
-    def set_time(self, doc, t):
+    def set_time(self, doc, t, tap=None):
         self.doc, self.t = doc, t
+        if tap is not None:
+            self.tap = tap
         self.update()
+
+    def _tap_lines(self):
+        """The line Enter times next, the line after it and the next word, while lines still need times."""
+        if not self.doc or not self.tap or self.doc.instrumental:
+            return None
+        i, wi, by_word = self.tap
+        lines = self.doc.lines
+        if i >= len(lines):
+            return None
+        line = lines[i]
+        if line.start is not None and not (by_word and wi > 0):
+            return None             # already timed: playing back, not tapping
+        after = next((j for j in range(i + 1, len(lines)) if not is_heading(lines[j].text)), None)
+        return (line, lines[after] if after is not None else None, wi if by_word and line.words else None,
+                self._section(lines, i), self._section(lines, after, i + 1) if after is not None else None)
+
+    @staticmethod
+    def _section(lines, i, lo=0):
+        """The title ([Chorus]…) right before line i, without its brackets."""
+        j = i - 1
+        return lines[j].text.strip()[1:-1].strip() if j >= lo and is_heading(lines[j].text) else None
 
     def _state(self):
         timed = self.doc.timed() if self.doc else []
@@ -725,7 +750,8 @@ class Preview(QWidget):
         p.setPen(QPen(_qc(theme.BORDER), 1))
         p.setBrush(_qc("#0b0d11"))
         p.drawRoundedRect(r, 10, 10)
-        if not self.doc or not self.doc.synced:
+        tap = self._tap_lines()
+        if not self.doc or (not self.doc.synced and tap is None):
             p.setPen(_qc(theme.FAINT))
             p.drawText(r, Qt.AlignCenter, "Instrumental: no lyrics to show." if self.doc and self.doc.instrumental
                        else "The preview shows the lyrics as they'd scroll by once lines have times.")
@@ -733,6 +759,9 @@ class Preview(QWidget):
         timed, cur, in_gap = self._state()
         h = r.height()
         inner = r.adjusted(16, 0, -16, 0)
+        if tap:     # the top part plays back as usual, the bottom shows what to tap next
+            self._paint_tap(p, QRectF(inner.left(), r.top() + h * 0.56, inner.width(), h * 0.42), *tap)
+            h *= 0.56
         small = QFont(self.font())
         small.setPointSizeF(10)
         big = QFont(self.font())
@@ -752,11 +781,12 @@ class Preview(QWidget):
             p.drawText(QRectF(inner.left(), r.top() + 6, inner.width(), h * 0.22),
                        self._align(prev_line) | Qt.AlignVCenter,
                        fm.elidedText(prev_line.text, Qt.ElideRight, inner.width()))
-        if upcoming:
+        if upcoming and not tap:
             p.drawText(QRectF(inner.left(), r.bottom() - h * 0.22 - 4, inner.width(), h * 0.22),
                        self._align(upcoming) | Qt.AlignVCenter,
                        fm.elidedText(upcoming.text, Qt.ElideRight, inner.width()))
-        mid = QRectF(inner.left(), r.top() + h * 0.24, inner.width(), h * 0.34)
+        mid = (QRectF(inner.left(), r.top() + h * 0.3, inner.width(), h * 0.5) if tap
+               else QRectF(inner.left(), r.top() + h * 0.24, inner.width(), h * 0.34))
         if now is None:
             p.setFont(big)
             p.setPen(_qc(theme.MUTED))
@@ -764,12 +794,69 @@ class Preview(QWidget):
             return
         self._paint_line(p, now, upcoming, big, mid, self._align(now))
         bgs = [b for b in now.bg if b.start is not None and b.start - 1.0 <= self.t]
-        if bgs:
+        if bgs and not tap:
             f = QFont(self.font())
             f.setPointSizeF(11)
             f.setItalic(True)
             sub = QRectF(inner.left(), mid.bottom(), inner.width(), h * 0.17)
             self._paint_line(p, bgs[-1], None, f, sub, self._align(now), ADLIB[1])
+
+    def _paint_tap(self, p, rect, line, after, wi, section, after_section):
+        """'Next ›' and the whole line Enter times next (the next word marked), the line after it below."""
+        p.setPen(QPen(_qc(theme.BORDER), 1))
+        p.drawLine(QPointF(rect.left(), rect.top()), QPointF(rect.right(), rect.top()))
+        tag = QFont(self.font())
+        tag.setPointSizeF(9)
+        tag.setWeight(QFont.DemiBold)
+        tag_text = "NEXT WORD ›" if wi is not None else "NEXT ›"
+        if section:     # the title of the part this line starts, left of the line
+            f = QFont(tag)
+            f.setCapitalization(QFont.AllUppercase)
+            fmf = QFontMetricsF(f)
+            p.setFont(f)
+            p.setPen(_qc(theme.ACCENT_HI))
+            p.drawText(QRectF(rect.left(), rect.top() + 4, rect.width(), rect.height() * 0.55),
+                       Qt.AlignRight | Qt.AlignVCenter,
+                       fmf.elidedText(section, Qt.ElideRight, QFontMetricsF(tag).horizontalAdvance("NEXT WORD ›")))
+        pad = QFontMetricsF(tag).horizontalAdvance("NEXT WORD ›") + 12
+        row = QRectF(rect.left(), rect.top() + 4, rect.width(), rect.height() * 0.55)
+        p.setFont(tag)
+        p.setPen(_qc(theme.WARN))
+        p.drawText(row, Qt.AlignLeft | Qt.AlignVCenter, tag_text)
+        text_rect = row.adjusted(pad, 0, -pad, 0)
+        font = QFont(self.font())
+        font.setPointSizeF(13)
+        font.setWeight(QFont.DemiBold)
+        fm = QFontMetricsF(font)
+        while fm.horizontalAdvance(line.text) > text_rect.width() and font.pointSizeF() > 8:
+            font.setPointSizeF(font.pointSizeF() - 0.5)
+            fm = QFontMetricsF(font)
+        p.setFont(font)
+        if wi is None:
+            p.setPen(_qc(theme.TEXT))
+            p.drawText(text_rect, Qt.AlignCenter, fm.elidedText(line.text, Qt.ElideRight, text_rect.width()))
+        else:       # words already tapped, the next one, the rest
+            pieces = [w.text for w in line.words]
+            widths = [fm.horizontalAdvance(t) for t in pieces]
+            x = text_rect.center().x() - sum(widths) / 2
+            base = text_rect.center().y() + (fm.ascent() - fm.descent()) / 2
+            for j, (text, wd) in enumerate(zip(pieces, widths)):
+                p.setPen(_qc(theme.MUTED if j < wi else theme.WARN if j == wi else theme.TEXT))
+                p.drawText(QPointF(x, base), text)
+                if j == wi:
+                    p.setPen(QPen(_qc(theme.WARN), 1.5))
+                    y = base + fm.descent() / 2 + 1
+                    p.drawLine(QPointF(x, y), QPointF(x + fm.horizontalAdvance(text.rstrip()), y))
+                x += wd
+        if after is not None:
+            small = QFont(self.font())
+            small.setPointSizeF(10)
+            p.setFont(small)
+            p.setPen(_qc(theme.MUTED))
+            below = QRectF(text_rect.left(), row.bottom(), text_rect.width(), rect.bottom() - row.bottom())
+            text = f"{after_section.upper()}  ·  {after.text}" if after_section else after.text
+            p.drawText(below, Qt.AlignHCenter | Qt.AlignTop,
+                       QFontMetricsF(small).elidedText(text, Qt.ElideRight, below.width()))
 
     def _paint_line(self, p, line, nxt, font, rect, align, lit="#ffffff"):
         fm = QFontMetricsF(font)

@@ -42,6 +42,7 @@ _LINE_STAMP = re.compile(r"\[" + _STAMP + r"\]")
 _WORD_STAMP = re.compile(r"<" + _STAMP + r">")
 _META = re.compile(r"^\[([a-zA-Z#][\w#-]*):(.*)\]\s*$")
 _BG = re.compile(r"^\[bg:(.*)\]$", re.I)
+_HEADING = re.compile(r"^\[[^\[\]]+\]$")
 _VOICE = re.compile(r"^\s*(v\d{1,2})\s*:\s*", re.I)
 _INSTRUMENTAL = re.compile(r"^\s*\[instrumental:\s*true\s*\]\s*$", re.I)
 # Scripts written without spaces between words get one timing per character
@@ -186,6 +187,12 @@ class Lyrics:
             for b in l.bg:
                 b.start = b.end = None
                 b.words = []
+
+
+def is_heading(text):
+    """A line that's all in square brackets, like [Chorus] or [Verse 2: Both]: a title, not something sung.
+    The editor never times these, so they stay in the lyrics, in their place, without a time."""
+    return bool(_HEADING.match(text.strip()))
 
 
 def split_words(text):
@@ -584,6 +591,107 @@ def _lrclib(endpoint, params, timeout=15, ctx=None):
                 wait = 0
             _pause(max(wait, 15 * (attempt + 1)), ctx)
     raise TooManyRequests("LRCLIB says we're asking too often. Try again later.")
+
+
+def for_lrclib(doc):
+    """(plain, synced) as LRCLIB takes them: plain text and line-synced LRC. Titles like [Chorus], singer marks,
+    ad-libs and word timings are left out (LRCLIB's lyrics don't have them). Both empty: instrumental.
+    Raises ValueError when some sung lines have no time yet."""
+    if doc.instrumental:
+        return "", ""
+    sung = [l for l in doc.lines if not is_heading(l.text)]
+    if not doc.synced:
+        src = doc.plain or "\n".join(l.text for l in sung)
+        kept = [t.strip() for t in src.splitlines() if not is_heading(t)]
+        plain = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+        return plain, ""
+    missing = [l for l in sung if l.start is None]
+    if missing:
+        raise ValueError(f"{len(missing)} line{'s' if len(missing) > 1 else ''} still "
+                         f"{'have' if len(missing) > 1 else 'has'} no time, e.g. “{missing[0].text}”.")
+    timed = sorted(sung, key=lambda l: l.start)
+    out = []
+    for i, l in enumerate(timed):
+        out.append(f"[{stamp(l.start)}]{l.text}")
+        nxt = timed[i + 1] if i + 1 < len(timed) else None
+        if l.end is not None and (nxt is None or nxt.start - l.end >= 0.05):
+            out.append(f"[{stamp(l.end)}]")        # an instrumental gap: the usual empty line
+    return _plain_with_breaks(doc.lines), "\n".join(out)
+
+
+def _plain_with_breaks(lines):
+    """The sung lines as plain text, with a blank line between parts: where a title like [Chorus] was, or
+    where the singing stops for a while (a line with an end time well before the next one starts)."""
+    out, brk = [], False
+    for i, l in enumerate(lines):
+        if is_heading(l.text):
+            brk = True
+            continue
+        if brk and out:
+            out.append("")
+        out.append(l.text)
+        nxt = next((n for n in lines[i + 1:] if not is_heading(n.text)), None)
+        brk = l.end is not None and nxt is not None and nxt.start is not None and nxt.start - l.end >= 0.05
+    return "\n".join(out)
+
+
+def _solve_challenge(prefix, target_hex, ctx=None):
+    """LRCLIB's proof of work (as in LRCGET): the first n where sha256(prefix + n) <= target."""
+    import hashlib
+    target = bytes.fromhex(target_hex)
+    if len(target) != 32:
+        raise RuntimeError("LRCLIB sent a challenge this app doesn't understand.")
+    base = hashlib.sha256(prefix.encode())
+    n = 0
+    while True:
+        h = base.copy()
+        h.update(str(n).encode())
+        if h.digest() <= target:
+            return str(n)
+        n += 1
+        if ctx and not n % 200000:
+            ctx.check()
+
+
+def _lrclib_post(endpoint, body=None, token=None, timeout=30):
+    import urllib.error
+    import urllib.request
+    from .art import USER_AGENT
+    global _last_request
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json", "Content-Type": "application/json"}
+    if token:
+        headers["X-Publish-Token"] = token
+    data = json.dumps(body).encode() if body is not None else b""
+    req = urllib.request.Request(f"{LRCLIB}/{endpoint}", data=data, headers=headers, method="POST")
+    with _request_lock:
+        _pause(_last_request + max(1.0, SETTINGS["lrclib_gap"]) - time.time())
+        _last_request = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read()).get("message") or ""
+        except Exception:
+            msg = ""
+        if e.code == 429:
+            raise TooManyRequests("LRCLIB says we're asking too often. Try again later.") from None
+        raise RuntimeError(f"LRCLIB refused it ({e.code}){': ' + msg if msg else ''}") from None
+    return json.loads(raw) if raw.strip() else None
+
+
+def publish_lrclib(title, artist, album, duration, plain, synced, ctx=None):
+    """Share lyrics on LRCLIB, for everyone. Anonymous: LRCLIB asks for a small proof of work instead of an
+    account (a few seconds of CPU). Records can't be changed or removed later; publishing again adds a new
+    revision. Empty plain and synced marks the song as instrumental."""
+    ch = _lrclib_post("request-challenge")
+    nonce = _solve_challenge(ch["prefix"], ch["target"], ctx)
+    body = {"trackName": title, "artistName": artist, "albumName": album, "duration": round(duration)}
+    if plain:
+        body["plainLyrics"] = plain
+    if synced:
+        body["syncedLyrics"] = synced
+    _lrclib_post("publish", body, token=f"{ch['prefix']}:{nonce}")
 
 
 def search_online(artist, title, album="", duration=0, timeout=15, ctx=None, quick=False):
