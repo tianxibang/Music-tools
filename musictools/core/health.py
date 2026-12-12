@@ -1,4 +1,5 @@
-"""Library health check: missing tags/art, duplicates, corrupt files and lossy-sourced 'lossless' files."""
+"""Library health check: missing tags/art, duplicates, corrupt files, lossy-sourced 'lossless' files, and Opus
+copies in the export that are broken or out of date."""
 
 import re
 import unicodedata
@@ -8,10 +9,11 @@ from pathlib import Path
 
 import numpy as np
 
-from .util import LOSSLESS_EXTS, SETTINGS, find_tool, plural
+from .util import LOSSLESS_EXTS, SETTINGS, converts_to_opus, find_tool, opus_path_for, plural
 
 KINDS = ["Corrupt", "Lossy source", "Duplicate", "Possible duplicate", "Missing tags", "No cover art",
-         "Low quality", "Unreadable"]
+         "Low quality", "Unreadable", "Broken Opus copy", "Outdated Opus copy"]
+OPUS_KINDS = ("Broken Opus copy", "Outdated Opus copy")
 
 
 @dataclass
@@ -19,6 +21,7 @@ class Issue:
     path: Path
     kind: str
     detail: str
+    source: Path | None = None      # for an Opus copy: the library file it was made from
 
 
 def _fold(s):
@@ -160,6 +163,87 @@ def duplicate_groups(tracks):
                                          g[0].track.title.lower()))
 
 
+def _comparable(field, value):
+    """A tag value as compared between a file and its copy: "3/12" and "03" are the same track number."""
+    if field in ("tracknumber", "discnumber") and (m := re.match(r"\s*(\d+)", value or "")):
+        return int(m.group(1))
+    return (value or "").strip()
+
+
+def _len(seconds):
+    return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
+
+
+def compare_copy(src, copy):
+    """What's wrong with an Opus copy compared with its source: [(kind, detail)]."""
+    from .lyrics import KIND_LABELS
+    from .tags import FIELD_LABELS, FIELDS
+    if copy.error:
+        return [("Broken Opus copy", f"Can't be read: {copy.error}")]
+    found = []
+    if src.duration and abs(copy.duration - src.duration) > max(1.0, src.duration * 0.01):
+        found.append(("Broken Opus copy", f"{_len(copy.duration)} long, the source is {_len(src.duration)} "
+                                          f"({'cut short' if copy.duration < src.duration else 'longer'})"))
+    old = []
+    differ = [k for k in FIELDS if _comparable(k, src.tag(k)) != _comparable(k, copy.tag(k))]
+    if differ:
+        k = differ[0]
+        first = f"{FIELD_LABELS[k].lower()} “{copy.tag(k) or '—'}”, the source has “{src.tag(k) or '—'}”"
+        more = f" (and {plural(len(differ) - 1, 'other tag')})" if len(differ) > 1 else ""
+        old.append(f"Tags differ: {first}{more}")
+    if src.has_art and not copy.has_art:
+        old.append("No cover art (the source has one)")
+    if src.lyrics and not copy.lyrics:
+        old.append(f"No lyrics (the source has {KIND_LABELS[src.lyrics].lower()} lyrics)")
+    elif src.lyrics and copy.lyrics != src.lyrics:
+        old.append(f"{KIND_LABELS[copy.lyrics]} lyrics, the source has {KIND_LABELS[src.lyrics].lower()} ones")
+    if old:
+        found.append(("Outdated Opus copy", "; ".join(old)))
+    return found
+
+
+def opus_pairs(tracks, library=None, opus=None):
+    """(library track, its Opus copy's path) for every track that has, or should have, an Opus copy."""
+    library, opus = Path(library or SETTINGS.library), Path(opus or SETTINGS.opus)
+    out = []
+    for t in tracks:
+        if t.error:
+            continue
+        try:
+            if converts_to_opus(t.path):
+                out.append((t, opus_path_for(t.path, library, opus)))
+        except ValueError:          # not inside the library folder
+            continue
+    return out
+
+
+def opus_checks(ctx, tracks, library=None, opus=None, jobs=4):
+    """Compare every Opus copy in the export with its source: readable, as long, same tags, art and lyrics."""
+    from .tags import read_track
+    pairs = opus_pairs(tracks, library, opus)
+    have = [(t, o) for t, o in pairs if o.is_file()]
+    if missing := len(pairs) - len(have):
+        ctx.log(f"{plural(missing, 'song')} without an Opus copy yet (Convert makes them).")
+    issues = []
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        futures = {pool.submit(read_track, o): (t, o) for t, o in have}
+        for i, fut in enumerate(as_completed(futures), 1):
+            t, o = futures[fut]
+            try:
+                copy = fut.result()
+            except OSError as e:
+                if o.exists():
+                    issues.append(Issue(o, "Broken Opus copy", str(e), t.path))
+                continue
+            for kind, detail in compare_copy(t, copy):
+                issues.append(Issue(o, kind, detail, t.path))
+            if i % 50 == 0:
+                ctx.check()
+                ctx.progress(i, len(have), f"Checking Opus copies {i} / {len(have)}")
+    ctx.log(f"Opus copies: {plural(len(have), 'file')} checked, {plural(len(issues), 'issue')}.")
+    return issues
+
+
 def decode_check(ctx, path, ffmpeg):
     code, _, err = ctx.popen([ffmpeg, "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a", "-f", "null", "-"])
     err = err.strip()
@@ -217,10 +301,15 @@ def lossy_label(cutoff):
     return "≈256–320 kbps lossy (or a steep lowpass)"
 
 
-def check(ctx, tracks, decode=False, spectrum=False, jobs=4):
+def check(ctx, tracks, decode=False, spectrum=False, jobs=4, opus=False):
+    """opus: also check the Opus copies in the export (and decode them too, with decode)."""
     ctx.log(f"Checking {len(tracks)} files…")
     issues = quick_checks(tracks)
     ctx.log(f"Tags, art and duplicates: {plural(len(issues), 'issue')}.")
+    copies = []
+    if opus:
+        issues += opus_checks(ctx, tracks, jobs=jobs)
+        copies = [(o, t.path) for t, o in opus_pairs(tracks) if o.is_file()]
     if not (decode or spectrum):
         return issues
 
@@ -229,13 +318,17 @@ def check(ctx, tracks, decode=False, spectrum=False, jobs=4):
         ctx.log("ffmpeg is needed for the deep checks. Install it or set its path in Settings.", "error")
         return issues
     lossless = [t for t in tracks if t.path.suffix.lower() in LOSSLESS_EXTS and not t.error]
-    work = tracks if decode else lossless
+    work = (tracks + copies) if decode else lossless
     what = " and ".join(w for w, on in (("decoding every file", decode), ("analysing spectra", spectrum)) if on)
     ctx.log(f"Deep check: {what} ({len(work)} files, this takes a while)…")
 
     def one(t):
         found = []
         if ctx.cancelled:
+            return found
+        if isinstance(t, tuple):        # an Opus copy and its source
+            if err := decode_check(ctx, t[0], ffmpeg):
+                found.append(Issue(t[0], "Broken Opus copy", f"Doesn't play to the end: {err}", t[1]))
             return found
         if decode and (err := decode_check(ctx, t.path, ffmpeg)):
             found.append(Issue(t.path, "Corrupt", err))

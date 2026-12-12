@@ -1,5 +1,4 @@
 from collections import Counter
-
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -16,7 +15,7 @@ from ..widgets import Card, LogPanel, Toggle, button, hbox, label, trash_file as
 
 KIND_COLORS = {"Corrupt": theme.ERR, "Unreadable": theme.ERR, "Lossy source": theme.WARN, "Duplicate": theme.WARN,
                "Possible duplicate": theme.MUTED, "Missing tags": theme.ACCENT_HI, "No cover art": theme.ACCENT_HI,
-               "Low quality": theme.WARN}
+               "Low quality": theme.WARN, "Broken Opus copy": theme.ERR, "Outdated Opus copy": theme.WARN}
 
 
 def _quality(t):
@@ -129,20 +128,25 @@ class DuplicatesDialog(QDialog):
 
 class HealthPage(Page):
     title = "Health check"
-    subtitle = "Find broken files, duplicates, missing tags or art, and “lossless” files that came from MP3s."
+    subtitle = "Find broken files, duplicates, missing tags or art, “lossless” files that came from MP3s, and " \
+               "Opus copies that are broken or out of date."
     icon = "health"
     scroll = False
 
     def __init__(self, win):
         super().__init__(win)
         card = Card()
+        self.opus = Toggle("Check the Opus copies", True)
+        self.opus.setToolTip("Compare each Opus copy in the export with its source: readable, as long, and with "
+                             "the same tags, cover art and lyrics")
         self.decode = Toggle("Decode every file to find corruption (slow)")
         self.spectrum = Toggle("Detect FLACs made from lossy sources (slow)")
         self.scan_btn = self.lock(button("Run health check", "primary", "health"))
         self.scan_btn.clicked.connect(self.scan)
-        card.add(hbox(self.decode, 24, self.spectrum, None, self.scan_btn))
-        card.add(label("The quick check (tags, cover art, duplicates) takes a second. The slow checks use ffmpeg "
-                       "and every CPU core; on a ~700 track library expect a few minutes each.", "hint", wrap=True))
+        card.add(hbox(self.opus, 24, self.decode, 24, self.spectrum, None, self.scan_btn))
+        card.add(label("The quick check (tags, cover art, duplicates, Opus copies) takes a few seconds. The slow "
+                       "checks use ffmpeg and every CPU core; on a ~700 track library expect a few minutes each. "
+                       "Decoding also plays every Opus copy through.", "hint", wrap=True))
         self.add(card)
 
         self.filter = QComboBox()
@@ -156,7 +160,12 @@ class HealthPage(Page):
         self.dupes_btn = button("Remove duplicates…", "danger", "trash")
         self.dupes_btn.clicked.connect(self.remove_duplicates)
         self.dupes_btn.setEnabled(False)
-        self.add(hbox(self.filter, self.summary, None, open_tags, show, self.dupes_btn))
+        self.redo_btn = self.lock(button("Re-create Opus copies…", icon="convert",
+                                         tip="Move the broken or outdated Opus copies to the trash and convert "
+                                             "them again"))
+        self.redo_btn.clicked.connect(self.recreate_opus)
+        self.redo_btn.setEnabled(False)
+        self.add(hbox(self.filter, self.summary, None, open_tags, show, self.redo_btn, self.dupes_btn))
 
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Issue", "File", "Details"])
@@ -183,13 +192,13 @@ class HealthPage(Page):
         self.tracks = []
 
     def scan(self):
-        decode, spectrum = self.decode.isChecked(), self.spectrum.isChecked()
+        decode, spectrum, opus = self.decode.isChecked(), self.spectrum.isChecked(), self.opus.isChecked()
         lib = SETTINGS.library
 
         def job(ctx):
             from ...core import library
             tracks = self.store.tracks if self.store.loaded_once else library.scan(lib, ctx)
-            return tracks, health.check(ctx, tracks, decode, spectrum, SETTINGS["jobs"])
+            return tracks, health.check(ctx, tracks, decode, spectrum, SETTINGS["jobs"], opus=opus)
 
         self.jobs.start("Health check", job, log=self.log, on_done=self._done)
 
@@ -201,6 +210,7 @@ class HealthPage(Page):
     def _show(self, issues):
         self.issues = issues
         self.dupes_btn.setEnabled(any(i.kind in ("Duplicate", "Possible duplicate") for i in self.issues))
+        self.redo_btn.setEnabled(any(i.kind in health.OPUS_KINDS for i in self.issues))
         counts = Counter(i.kind for i in self.issues)
         self.filter.blockSignals(True)
         self.filter.clear()
@@ -223,6 +233,7 @@ class HealthPage(Page):
             k = QTableWidgetItem(f"●  {issue.kind}")
             k.setForeground(QColor(KIND_COLORS.get(issue.kind, theme.TEXT)))
             k.setData(Qt.UserRole, str(issue.path))
+            k.setData(Qt.UserRole + 1, str(issue.source or issue.path))     # what the tag editor opens
             f = QTableWidgetItem(issue.path.name)
             f.setToolTip(str(issue.path))
             d = QTableWidgetItem(issue.detail)
@@ -232,15 +243,14 @@ class HealthPage(Page):
                 self.table.setItem(r, c, item)
         self.table.setSortingEnabled(True)
 
-    def _current_path(self):
+    def _current_path(self, role=Qt.UserRole):
         row = self.table.currentRow()
         if row < 0:
             return None
-        from pathlib import Path
-        return Path(self.table.item(row, 0).data(Qt.UserRole))
+        return Path(self.table.item(row, 0).data(role))
 
     def open_in_tags(self):
-        path = self._current_path()
+        path = self._current_path(Qt.UserRole + 1)      # an Opus copy opens its source
         if path:
             from .tags import TagsPage
             self.win.go(TagsPage).select_path(path)
@@ -251,8 +261,36 @@ class HealthPage(Page):
             reveal(path)
 
     def set_follower(self, on, main_name):
-        # Checking is fine anywhere; removing files is done on the main PC
+        # Checking is fine anywhere; removing files and converting are done on the main PC
         self.dupes_btn.setVisible(not on)
+        self.redo_btn.setVisible(not on)
+
+    def recreate_opus(self):
+        bad = {i.path: i.source for i in self.issues if i.kind in health.OPUS_KINDS}
+        if not bad or QMessageBox.question(
+                self, "Re-create Opus copies", f"Move {plural(len(bad), 'Opus copy', 'Opus copies')} to the trash and "
+                "convert them again from their sources? Cover art, loudness tags and lyrics are added like in the "
+                "pipeline, and your devices pick up the new copies with their next sync.") != QMessageBox.Yes:
+            return
+        trashed = []
+        for o in bad:
+            if not o.exists() or _trash(o):
+                trashed.append(o)
+            else:
+                self.log.append(f"Couldn't move to trash: {o}", "error")
+        if not trashed:
+            return
+
+        def job(ctx):
+            from ...core import pipeline
+            pipeline.run(ctx, SETTINGS, ["convert", "art", "loudness"])
+
+        def done(_):
+            self.issues = [i for i in self.issues if i.path not in trashed]
+            self._show(self.issues)
+            self.log.append("Run the check again to confirm the new copies.")
+
+        self.jobs.start("Re-creating Opus copies", job, log=self.log, on_done=done)
 
     def remove_duplicates(self):
         if self.jobs.busy:

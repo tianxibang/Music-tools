@@ -90,3 +90,55 @@ def test_accents_fold_only_for_latin():
     assert health._norm("Café") == health._norm("CAFE")
     assert health._norm("が") != health._norm("か")
     assert health._norm("Кино") != health._norm("Кина")
+
+
+def _flac(path, title, seconds=3, freq=440):
+    import subprocess
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    f"sine=frequency={freq}:duration={seconds}", "-metadata", f"title={title}",
+                    "-metadata", "artist=Band", "-metadata", "album=Record", "-metadata", "tracknumber=3/12",
+                    str(path)], check=True)
+    return path
+
+
+def test_opus_copies_are_checked_against_their_source(tmp_path):
+    import shutil
+
+    import pytest
+
+    from musictools.core import convert, library, tags
+    from musictools.core.jobs import Context
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    lib, opus = tmp_path / "lib", tmp_path / "opus"
+    for name in ("Good", "Renamed", "Cut", "Garbage"):
+        _flac(lib / f"{name}.flac", name)
+    convert.convert(Context(), lib, opus, 64, 2)
+    assert health.opus_checks(Context(), library.scan(lib), lib, opus) == []      # fresh copies are fine
+
+    tags.write_tags(lib / "Renamed.flac", {"title": "Renamed (new title)"})        # edited outside the app
+    _flac(tmp_path / "other" / "Cut.flac", "Cut", seconds=1)                       # a copy that's cut short
+    [short] = convert.convert(Context(), tmp_path / "other", tmp_path / "other-opus", 64, 1)
+    shutil.copy(short, opus / "Cut.opus")
+    (opus / "Garbage.opus").write_bytes(b"not an opus file at all")
+    found = {(i.path.name, i.kind) for i in health.opus_checks(Context(), library.scan(lib), lib, opus)}
+    assert found == {("Renamed.opus", "Outdated Opus copy"), ("Cut.opus", "Broken Opus copy"),
+                     ("Garbage.opus", "Broken Opus copy")}
+    issues = health.opus_checks(Context(), library.scan(lib), lib, opus)
+    [renamed] = [i for i in issues if i.path.name == "Renamed.opus"]
+    assert "title “Renamed”" in renamed.detail and renamed.source == lib / "Renamed.flac"
+
+
+def test_copy_comparison_ignores_number_formats():
+    src = track("a", "Song")
+    src.tags.update(tracknumber="3/12", album="Record")
+    copy = track("a", "Song")
+    copy.tags.update(tracknumber="03", album="Record")
+    assert health.compare_copy(src, copy) == []
+    src.lyrics = "words"
+    copy.lyrics = "lines"
+    copy.duration = 150.0
+    found = dict(health.compare_copy(src, copy))
+    assert "cut short" in found["Broken Opus copy"]
+    assert found["Outdated Opus copy"] == "Synced lyrics, the source has word-synced ones"
