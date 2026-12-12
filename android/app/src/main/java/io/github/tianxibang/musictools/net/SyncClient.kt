@@ -177,6 +177,12 @@ class SyncClient(
         return sha
     }
 
+    /** The tag part of a file (see AudioFile) and the whole file's SHA-256, for tag-only sync. */
+    fun head(path: String): Pair<ByteArray, String> =
+        execute(request(url("head/$path")).get().build()).use { resp ->
+            resp.body!!.bytes() to (resp.header("X-Content-SHA256") ?: "")
+        }
+
     fun upload(file: File, sha256: String, progress: (Long) -> Unit = {}): InboxItem {
         val octet = "application/octet-stream".toMediaType()
         val body = object : RequestBody() {

@@ -142,14 +142,39 @@ class Client:
             "path": rel, "root": root, "force": force,
             "changes": {k: {"old": old, "new": new} for k, (old, new) in changes.items()}})
 
-    def check_requested(self):
-        """Whether the main PC asked for every file to be checked (False from PCs that can't ask)."""
+    def check_requested(self, details=False):
+        """Whether the main PC asked for every file to be checked (False from PCs that can't ask). details:
+        the whole answer instead, {"full": bool, "restore": [{root, path, sha256}]}."""
         try:
-            return bool(self.request("GET", "check").get("full"))
+            res = self.request("GET", "check")
         except SyncError as e:
-            if e.status == 404:
-                return False
-            raise
+            if e.status != 404:
+                raise
+            res = {}
+        return res if details else bool(res.get("full"))
+
+    def head(self, rel, root="opus"):
+        """The tag part of a file (see audiofile) and the whole file's SHA-256."""
+        conn, _ = self._connect()
+        try:
+            h = {"X-Device-Id": self.device_id}
+            if self.token:
+                h["Authorization"] = f"Bearer {self.token}"
+            conn.request("GET", f"/api/v1/head/{quote(rel)}?{urlencode({'root': root})}", headers=h)
+            resp = conn.getresponse()
+            data = resp.read()
+            if resp.status >= 400:
+                raise SyncError(resp.status, f"HTTP {resp.status}")
+            return data, (resp.getheader("X-Content-SHA256") or "").lower()
+        finally:
+            conn.close()
+
+    def restore(self, root, rel, path):
+        """Send a good copy of a file that got damaged on the main PC."""
+        q = urlencode({"root": root, "path": rel})
+        with open(path, "rb") as f:
+            return self.request("PUT", f"restore?{q}", body=f, headers={
+                "Content-Type": "application/octet-stream", "Content-Length": str(path.stat().st_size)})
 
     def send_report(self, report):
         """Tell the main PC what the last check found. Older PCs don't take reports: that's fine."""

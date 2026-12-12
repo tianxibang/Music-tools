@@ -17,8 +17,8 @@ from pathlib import Path
 
 from ..tags import FIELD_LABELS
 from ..util import AUDIO_EXTS, human_size as _size, remove_empty_dirs, trash as util_trash
+from . import audiofile
 from .client import Client, SyncError
-from .library import sha256_file
 from .security import Identity, state_dir
 
 ROOTS = {"flac": ["library"], "opus": ["opus"], "both": ["library", "opus"]}
@@ -32,6 +32,13 @@ _NAMES = {"library": "Library", "opus": "Opus export"}
 
 def _when(t):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+
+
+def _rec(v):
+    """A synced record as (main PC size, main PC mtime, sha256, audio hash, last checked). Older versions
+    stored only the first two or three."""
+    v = list(v or [])
+    return tuple(v[:5] + [0, 0, "", "", 0][len(v):])
 
 
 class Follower:
@@ -128,9 +135,14 @@ class Follower:
                 if "lyrics" in e["changes"]}
         return out
 
+    SPOT_SHARE = 50     # each sync re-reads the 1/50 of the copies here that were checked longest ago,
+    SPOT_MIN = 10       # and at least this many
+
     def plan(self, ctx, client, full=False):
-        """What a sync would change: {root: (downloads [(file info, dest, why)], removals [Path])}.
-        full: hash every copy here again instead of trusting the checksums remembered from earlier syncs.
+        """What a sync would change: {root: (downloads [(file info, dest, why, how)], removals [Path])}.
+        how is "full" (download the file) or "tags" (the audio here is the same as the main PC's: fetch only
+        the tag part and rebuild the file, see audiofile). Copies here are checked against the main PC's
+        checksums the first time, after a change, and a few each sync (spot-checks); full checks all of them.
         Also fills self.check: how many songs there should be, and how many copies were hashed."""
         out = {}
         self.check = {"songs": 0, "checked": 0}
@@ -145,71 +157,126 @@ class Follower:
             synced = self.state["synced"][root]
             remote = {f["path"]: f for f in files}
             downloads = []
-            checked = 0
             # FLAC and Opus copies of the same songs: count the songs once
             self.check["songs"] = max(self.check["songs"],
                                       sum(Path(f["path"]).suffix.lower() in AUDIO_EXTS for f in files))
+            oldest = sorted((rec[4], rel) for rel, v in synced.items() if (rec := _rec(v))[2])
+            spot = {rel for _, rel in oldest[:max(self.SPOT_MIN, len(oldest) // self.SPOT_SHARE)]}
+            told = False
             for i, f in enumerate(files, 1):
                 if (root, f["path"]) in guarded:
                     continue
                 dest = local / f["path"]
-                why = "new"
-                if dest.exists():
-                    st = dest.stat()
-                    damaged = False
-                    if st.st_size == f["size"] and (int(st.st_mtime) == f["mtime"] or f["path"] not in synced):
-                        # Same size and the main PC's time, or a copy that was here already (e.g. from a
-                        # USB stick): no need to download it again, unless its checksum says otherwise
-                        rec = synced.get(f["path"]) or []
-                        sha = rec[2] if len(rec) > 2 and rec[:2] == [f["size"], f["mtime"]] and not full else ""
-                        if f.get("sha256") and not sha:
-                            if not checked:
-                                ctx.log("Checking the copies here against the main PC's checksums (only the first "
-                                        "time, or after a file changed)…")
-                            checked += 1
-                            ctx.check()
-                            ctx.progress(i, len(files), f"Checking {dest.name}")
-                            sha = sha256_file(dest, ctx.check)
-                            self.check["checked"] += 1
-                        if not f.get("sha256") or sha == f["sha256"]:
-                            synced[f["path"]] = [f["size"], f["mtime"], sha] if sha else [f["size"], f["mtime"]]
-                            continue
-                        damaged = True
-                    if damaged:
+                if not dest.exists():
+                    downloads.append((f, dest, "new", "full"))
+                    continue
+                st = dest.stat()
+                rec = _rec(synced.get(f["path"]))
+                same_file = st.st_size == f["size"] and (int(st.st_mtime) == f["mtime"] or not rec[0])
+                sha = audio = ""
+                if same_file:
+                    # Same size and the main PC's time, or a copy that was here already (e.g. from a USB stick):
+                    # in sync, as long as its checksum agrees
+                    known = rec[:2] == (f["size"], f["mtime"]) and rec[2]
+                    sha, audio = (rec[2], rec[3]) if known else ("", "")
+                    if f.get("sha256") and (not known or full or f["path"] in spot or sha != f["sha256"]):
+                        if not told:
+                            ctx.log("Checking copies here against the main PC's checksums…")
+                            told = True
+                        ctx.check()
+                        ctx.progress(i, len(files), f"Checking {dest.name}")
+                        sha, audio = audiofile.hashes(dest, ctx.check)
+                        self.check["checked"] += 1
+                    if not f.get("sha256") or sha == f["sha256"]:
+                        synced[f["path"]] = [f["size"], f["mtime"], sha, audio, time.time() if sha else 0]
+                        continue
+                    if rec[:2] == (f["size"], f["mtime"]) and rec[2] in ("", f["sha256"]):    # unchanged there
                         why = "the copy here is damaged (its checksum doesn't match the main PC's)"
-                    elif f["path"] not in synced:
-                        why = f"the copy here differs ({_size(st.st_size)} here, {_size(f['size'])} there)"
-                    elif st.st_size != f["size"]:
-                        why = f"changed on the main PC ({_size(st.st_size)} → {_size(f['size'])})"
                     else:
-                        why = (f"changed on the main PC (modified {_when(f['mtime'])}, "
-                               f"the copy here {_when(st.st_mtime)})")
-                downloads.append((f, dest, why))
+                        why = "the copy here differs from the main PC's"
+                elif not rec[0]:
+                    why = f"the copy here differs ({_size(st.st_size)} here, {_size(f['size'])} there)"
+                elif st.st_size != f["size"]:
+                    why = f"changed on the main PC ({_size(st.st_size)} → {_size(f['size'])})"
+                else:
+                    why = (f"changed on the main PC (modified {_when(f['mtime'])}, "
+                           f"the copy here {_when(st.st_mtime)})")
+                # Only the tags changed? Then the audio here is the main PC's, and the tag part is enough
+                how = "full"
+                if f.get("audio") and not why.startswith("the copy here is damaged"):
+                    if not audio:
+                        unchanged = rec[0] and st.st_size == rec[0] and int(st.st_mtime) == rec[1]
+                        audio = rec[3] if unchanged and rec[3] else audiofile.hashes(dest, ctx.check)[1]
+                    if audio == f["audio"]:
+                        how = "tags"
+                downloads.append((f, dest, why, how))
             removals = [local / rel for rel in synced if rel not in remote and (root, rel) not in guarded
                         and (local / rel).exists()]
             out[root] = (downloads, removals)
-            new = sum(why == "new" for _, _, why in downloads)
-            ctx.log(f"{_NAMES[root]}: {len(files)} files on the main PC, {len(downloads)} to download "
-                    f"({new} new, {len(downloads) - new} changed), {len(removals)} to remove.")
+            new = sum(why == "new" for _, _, why, _ in downloads)
+            tags_only = sum(how == "tags" for *_, how in downloads)
+            ctx.log(f"{_NAMES[root]}: {len(files)} files on the main PC, {len(downloads)} to update "
+                    f"({new} new, {len(downloads) - new} changed, {tags_only} of them only in their tags), "
+                    f"{len(removals)} to remove.")
         return out
+
+    def _restore(self, ctx, client, items):
+        """Send back good copies of files that got damaged on the main PC. Returns the paths restored."""
+        done = []
+        roots = ROOTS[self.settings["follow_get"]]
+        for item in items:
+            root, rel, want = item.get("root"), item.get("path", ""), item.get("sha256", "")
+            if root not in roots:
+                continue
+            p = Path(self._local(root)) / rel
+            if not p.is_file() or not Path(os.path.realpath(p)).is_relative_to(os.path.realpath(self._local(root))):
+                continue
+            ctx.check()
+            if audiofile.hashes(p, ctx.check)[0] != want:
+                continue
+            try:
+                client.restore(root, rel, p)
+                done.append(rel)
+                ctx.log(f"  ↑ sent the good copy of {rel} back to {self.main['name']} (it was damaged there)", "ok")
+            except (OSError, SyncError) as e:
+                ctx.log(f"  couldn't send {rel} back: {e}", "error")
+        return done
+
+    def _update_tags(self, client, root, f, dest):
+        """Rebuild dest from the main PC's tag part and the audio here; checked against the main PC's checksum."""
+        head, sha = client.head(f["path"], root=root)
+        tmp = dest.with_name(f".{dest.name}.part")
+        try:
+            got, size = audiofile.rebuild(dest, head, tmp)
+            if got != (f.get("sha256") or sha) or size != f["size"]:
+                raise SyncError(0, "the rebuilt file doesn't match the main PC's")
+            os.utime(tmp, (f["mtime"], f["mtime"]))
+            os.replace(tmp, dest)
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+        return got
 
     def sync(self, ctx, send=None, full=False):
         """Optionally send the outbox first, then mirror. Returns a summary dict.
         full: check every copy here against the main PC's checksums (also when the main PC asked for it).
-        Afterwards the main PC gets a report of what's missing or damaged here."""
+        Files damaged on the main PC are sent back when the copy here is good. Afterwards the main PC gets a
+        report of what's missing or damaged here."""
         client = self.client()
         ctx.log(f"Connected to {self.main['name']}.", "ok")
-        if not full and client.check_requested():
+        asked = client.check_requested(details=True)
+        if not full and asked.get("full"):
             full = True
             ctx.log(f"{self.main['name']} asked for every file to be checked.")
+        restored = self._restore(ctx, client, asked.get("restore") or [])
         sent = {}
         if send is None:
             send = self.settings["follow_send_auto"]
         if send:
             sent = self.send(ctx, client)
         plans = self.plan(ctx, client, full)
-        got = removed = 0
-        found = {"new": 0, "repaired": [], "damaged": [], "missing": []}
+        got = removed = tagged = 0
+        found = {"new": 0, "repaired": [], "damaged": [], "missing": [], "restored": restored}
         for root, (downloads, removals) in plans.items():
             synced = self.state["synced"][root]
             if len(removals) > self.settings["follow_big_delete"] and len(removals) > len(synced) / 10:
@@ -217,22 +284,33 @@ class Follower:
                                                f"computer. Remove them here too (they go to the trash)?"):
                     ctx.log(f"Kept {len(removals)} files the main PC no longer has.", "warn")
                     removals = []
-            for i, (f, dest, why) in enumerate(downloads, 1):
+            for i, (f, dest, why, how) in enumerate(downloads, 1):
                 ctx.check()
-                ctx.progress(i, len(downloads), f"Downloading {i} / {len(downloads)}: {Path(f['path']).name}")
-                ctx.log(f"  ↓ {f['path']} ({why})")
+                ctx.progress(i, len(downloads), f"Updating {i} / {len(downloads)}: {Path(f['path']).name}")
                 damaged, new = why.startswith("the copy here is damaged"), why == "new"
-                try:
-                    sha = client.download(f["path"], dest, f["size"], f["mtime"], root=root, sha256=f.get("sha256"))
-                    synced[f["path"]] = [f["size"], f["mtime"], sha]
+                sha = ""
+                if how == "tags":
+                    try:
+                        sha = self._update_tags(client, root, f, dest)
+                        tagged += 1
+                        ctx.log(f"  ✎ {f['path']} (only the tags changed)")
+                    except (OSError, ValueError, SyncError) as e:
+                        ctx.log(f"  tags of {f['path']} couldn't be updated alone ({e}); downloading it")
+                if not sha:
+                    ctx.log(f"  ↓ {f['path']} ({why})")
+                    try:
+                        sha = client.download(f["path"], dest, f["size"], f["mtime"], root=root,
+                                              sha256=f.get("sha256"))
+                    except (OSError, SyncError) as e:
+                        ctx.log(f"  couldn't download {f['path']}: {e}", "error")
+                        if damaged or new:
+                            found["damaged" if damaged else "missing"].append(f["path"])
+                if sha:
+                    synced[f["path"]] = [f["size"], f["mtime"], sha, f.get("audio", ""), time.time()]
                     got += 1
                     if damaged:
                         found["repaired"].append(f["path"])
                     found["new"] += new
-                except (OSError, SyncError) as e:
-                    ctx.log(f"  couldn't download {f['path']}: {e}", "error")
-                    if damaged or new:
-                        found["damaged" if damaged else "missing"].append(f["path"])
                 if i % 25 == 0:
                     self.save()
             for p in removals:
@@ -244,7 +322,7 @@ class Follower:
                     ctx.log(f"  removed {rel}", "warn")
             if removals:
                 remove_empty_dirs(self._local(root))
-        self.state["last"] = {"time": time.time(), "got": got, "removed": removed, **sent}
+        self.state["last"] = {"time": time.time(), "got": got, "tags": tagged, "removed": removed, **sent}
         self.save()
         bad = len(found["damaged"]) + len(found["missing"])
         report = {**found, **self.check, "full": full, "ok": max(0, self.check["songs"] - bad)}
@@ -252,7 +330,8 @@ class Follower:
             client.send_report(report)
         except (OSError, SyncError) as e:
             ctx.log(f"Couldn't send the check report to the main PC: {e}", "warn")
-        ctx.log(f"Sync finished: {got} downloaded, {removed} removed"
+        ctx.log(f"Sync finished: {got} updated ({tagged} only in their tags), {removed} removed"
+                + (f", {len(restored)} sent back to repair the main PC" if restored else "")
                 + (f", {sent.get('sent', 0)} sent" if sent else "") + ".", "ok")
         return self.state["last"]
 

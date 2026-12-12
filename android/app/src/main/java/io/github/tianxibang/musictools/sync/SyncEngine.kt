@@ -9,6 +9,7 @@ import io.github.tianxibang.musictools.data.Selection
 import io.github.tianxibang.musictools.net.CheckReport
 import io.github.tianxibang.musictools.net.Connection
 import io.github.tianxibang.musictools.net.InboxItem
+import io.github.tianxibang.musictools.net.RemoteFile
 import io.github.tianxibang.musictools.net.SyncClient
 import io.github.tianxibang.musictools.net.SyncException
 import io.github.tianxibang.musictools.net.toHex
@@ -43,9 +44,18 @@ data class Failed(val path: String, val size: Long, val mtime: Long, val error: 
 /** Automatic syncs give up on a file after this many failures in a row; "Sync now" still tries. */
 const val AUTO_RETRIES = 3
 
-/** The checksum of a file on the phone, valid while its size and modification time stay the same. */
+/**
+ * The checksums of a file on the phone (whole file, audio part), valid while its size and modification time
+ * stay the same. [checked]: when it was last read, for the spot-checks.
+ */
 @Serializable
-data class LocalHash(val size: Long, val mtime: Long, val sha256: String)
+data class LocalHash(
+    val size: Long,
+    val mtime: Long,
+    val sha256: String,
+    val audio: String = "",
+    val checked: Long = 0,
+)
 
 @Serializable
 data class LocalHashes(val files: Map<String, LocalHash> = emptyMap())
@@ -295,30 +305,51 @@ class SyncEngine(
         var checked = 0
         val wanted = HashMap<String, Long>()
         // (file, where it goes, why): NEW, CHANGED on the PC, or DAMAGED here
+        // Spot-checks: each sync also re-reads the songs checked longest ago (1/50 of them, at least 10),
+        // so a file damaged on the phone's storage is found without checking everything every time
+        val spot = hashes.entries.sortedBy { it.value.checked }
+            .take(maxOf(10, hashes.size / 50)).mapTo(HashSet()) { it.key }
+        val tagOnly = HashSet<String>()
+
+        /** The file's checksums: remembered while it's unchanged (unless [again]), else read now. */
+        suspend fun local(dest: File, again: Boolean): LocalHash? {
+            val key = dest.canonicalPath
+            hashes[key]?.takeIf { !again && it.size == dest.length() && it.mtime == dest.lastModified() }
+                ?.let { return it }
+            currentCoroutineContext().ensureActive()
+            if (checked++ == 0) log.line("Checking the music on the phone against the PC's checksums")
+            log.status("Checking ${dest.name}")
+            val (sha, audio) = runCatching { AudioFile.hashes(dest) }.getOrNull() ?: return null
+            return LocalHash(dest.length(), dest.lastModified(), sha, audio, System.currentTimeMillis())
+                .also { hashes[key] = it }
+        }
+
+        // (file, where it goes, why): NEW, CHANGED on the PC, or DAMAGED here
         val todo = files.mapNotNull { rf ->
             val dest = safeChild(musicDir, rf.path) ?: return@mapNotNull null
             wanted[dest.canonicalPath] = rf.size
             // A lyrics edit (a nudged timing) often keeps the size, so those compare times too
             val stale = isLyrics(rf.path) && rf.mtime != 0L && dest.lastModified() / 1000 != rf.mtime
             if (!dest.exists()) return@mapNotNull Triple(rf, dest, NEW)
-            if (dest.length() != rf.size || stale) return@mapNotNull Triple(rf, dest, CHANGED)
-            if (rf.sha256.isEmpty()) return@mapNotNull null
-            // Same size: also compare the checksum, so a copy damaged on the way gets fixed.
-            // Each file is hashed once; after that the result is remembered while it stays unchanged.
-            val key = dest.canonicalPath
-            val sha = hashes[key]
-                ?.takeIf { !full && it.size == dest.length() && it.mtime == dest.lastModified() }?.sha256
-                ?: run {
-                    currentCoroutineContext().ensureActive()
-                    if (checked++ == 0) log.line("Checking the music on the phone against the PC's checksums " +
-                        "(once; later only new or changed files)")
-                    log.status("Checking ${dest.name}")
-                    runCatching { sha256(dest) }.getOrNull()
-                        ?.also { hashes[key] = LocalHash(dest.length(), dest.lastModified(), it) }
+            if (dest.length() != rf.size || stale) {
+                // Changed on the PC. Only its tags? Then the audio here is the same, and the tag part is enough
+                if (rf.audio.isNotEmpty() && local(dest, false)?.audio.equals(rf.audio, ignoreCase = true)) {
+                    tagOnly += rf.path
                 }
-            if (sha != null && sha.equals(rf.sha256, ignoreCase = true)) null else {
-                log.line("${rf.path} on the phone is damaged; downloading it again", Level.WARN)
-                Triple(rf, dest, DAMAGED)
+                return@mapNotNull Triple(rf, dest, CHANGED)
+            }
+            if (rf.sha256.isEmpty()) return@mapNotNull null
+            // Same size: also compare the checksum, so a copy damaged on the way or on the phone gets fixed
+            val mine = local(dest, full || dest.canonicalPath in spot)
+            if (mine != null && mine.sha256.equals(rf.sha256, ignoreCase = true)) null else {
+                // Only the tag part differs (the PC's tags changed but kept the size)? Then that's enough too
+                if (mine != null && rf.audio.isNotEmpty() && mine.audio.equals(rf.audio, ignoreCase = true)) {
+                    tagOnly += rf.path
+                    Triple(rf, dest, CHANGED)
+                } else {
+                    log.line("${rf.path} on the phone is damaged; downloading it again", Level.WARN)
+                    Triple(rf, dest, DAMAGED)
+                }
             }
         }
         if (checked > 0) saveHashes(hashes)
@@ -330,13 +361,17 @@ class SyncEngine(
         val repaired = mutableListOf<String>()
         val damaged = mutableListOf<String>()
         val missing = mutableListOf<String>()
+        var tagged = 0
         todo.forEachIndexed { i, (rf, dest, why) ->
             currentCoroutineContext().ensureActive()
-            log.status("Downloading ${dest.name}", i, todo.size)
+            log.status(if (rf.path in tagOnly) "Updating the tags of ${dest.name}" else "Downloading ${dest.name}",
+                i, todo.size)
             try {
-                val sha = client.download(rf.path, dest, rf.size, rf.sha256) { got -> log.progress(got, rf.size) }
+                val sha = (if (rf.path in tagOnly) updateTags(client, rf, dest)?.also { tagged++ } else null)
+                    ?: client.download(rf.path, dest, rf.size, rf.sha256) { got -> log.progress(got, rf.size) }
                 if (isLyrics(rf.path) && rf.mtime != 0L) dest.setLastModified(rf.mtime * 1000)
-                hashes[dest.canonicalPath] = LocalHash(dest.length(), dest.lastModified(), sha)
+                hashes[dest.canonicalPath] = LocalHash(dest.length(), dest.lastModified(), sha, rf.audio,
+                    System.currentTimeMillis())
                 if (i % 25 == 24) saveHashes(hashes)
                 scan += dest.absolutePath
                 result.downloaded++
@@ -361,6 +396,8 @@ class SyncEngine(
                 .forEach { it.delete() }
         }
         saveHashes(hashes)
+        if (tagged > 0) log.line("$tagged song${if (tagged == 1) "" else "s"} only had new tags: updated without " +
+            "downloading ${if (tagged == 1) "it" else "them"} again", Level.OK)
         val songs = files.count { isSong(it.path) }
         val report = CheckReport(full, songs, (songs - damaged.size - missing.size).coerceAtLeast(0), new, checked,
             repaired, damaged, missing)
@@ -369,6 +406,31 @@ class SyncEngine(
         // Leftovers of interrupted downloads
         musicDir.walkTopDown().filter { it.isFile && it.name.startsWith(".") && it.name.endsWith(".part") }
             .forEach { it.delete() }
+    }
+
+    /**
+     * Rebuild [dest] from the PC's tag part and the audio already here. Returns the file's SHA-256, or null
+     * when that didn't work out (then the whole file is downloaded).
+     */
+    private fun updateTags(client: SyncClient, rf: RemoteFile, dest: File): String? {
+        val tmp = File(dest.parentFile, ".${dest.name}.part")
+        return try {
+            val (head, pcSha) = client.head(rf.path)
+            val (sha, size) = AudioFile.rebuild(dest, head, tmp)
+            val want = rf.sha256.ifEmpty { pcSha }
+            if (want.isEmpty() || !sha.equals(want, ignoreCase = true) || size != rf.size) {
+                null
+            } else if (tmp.renameTo(dest) || (dest.delete() && tmp.renameTo(dest))) {
+                scan += dest.absolutePath
+                sha
+            } else null
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            log.line("Couldn't update only the tags of ${rf.path} (${e.message}); downloading it", Level.INFO)
+            null
+        } finally {
+            tmp.delete()
+        }
     }
 
     /** Fetch the track list and playlists for stats and selection; null if the PC is too old to send them. */

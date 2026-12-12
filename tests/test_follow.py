@@ -10,6 +10,7 @@ import pytest
 
 from musictools.core import convert, tags
 from musictools.core.jobs import Context
+from musictools.core.netsync.client import SyncError
 from musictools.core.netsync.follow import Follower
 from musictools.core.netsync.library import describe_report
 from musictools.core.netsync.server import SyncServer
@@ -97,6 +98,7 @@ def test_existing_copies_are_adopted(pcs):
 def test_damaged_copies_are_downloaded_again(pcs):
     main, laptop, f, server = pcs
     laptop.update(follow_get="opus")
+    f.SPOT_MIN = 0                                    # no spot-checks in this test: only what it asks for
     assert f.sync(Context())["got"] == 3
     song = laptop.opus / "Band-Two.opus"
     st = song.stat()
@@ -206,3 +208,78 @@ def test_wrong_main_certificate(pcs):
     f.state["main"]["fingerprint"] = "00" * 32
     with pytest.raises(Exception, match="certificate"):
         f.sync(Context())
+
+
+def _flip(path, at=0.6):
+    """Damage a file the way a disk does: one byte changes, its size and time don't."""
+    st = path.stat()
+    data = bytearray(path.read_bytes())
+    data[int(len(data) * at)] ^= 0x40
+    path.write_bytes(bytes(data))
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+
+def test_tag_edits_sync_without_downloading_the_song(pcs):
+    main, laptop, f, server = pcs
+    f.sync(Context())
+    server.hashes.worker.join(10)
+    tags.write_tags(main.library / "Band-One.flac", {"title": "One (renamed)"})
+    tags.write_raw(main.opus / "Band-One.opus", {"lyrics": "la la la\n" * 3000})   # spills onto more Ogg pages
+    server.hashes.fill(server.hash_roots())
+    server.hashes.worker.join(10)
+    real = f.client
+
+    def no_downloads():
+        c = real()
+        c.download = lambda *a, **k: (_ for _ in ()).throw(AssertionError("downloaded the whole file"))
+        return c
+    f.client = no_downloads
+    res = f.sync(Context())
+    assert (res["got"], res["tags"]) == (2, 2)
+    for root in (main.library, main.opus):
+        name = "Band-One" + (".flac" if root == main.library else ".opus")
+        mine = (laptop.library if root == main.library else laptop.opus) / name
+        assert mine.read_bytes() == (root / name).read_bytes()          # byte for byte the main PC's file
+
+
+def test_damage_on_the_main_pc_is_restored_from_a_follower(pcs):
+    main, laptop, f, server = pcs
+    laptop.update(follow_get="flac")
+    f.sync(Context())
+    server.hashes.worker.join(10)
+    song = main.library / "Band-Two.flac"
+    good = song.read_bytes()
+    _flip(song)
+    assert server.hashes.verify(song) == "damaged"
+    assert server.hashes.is_damaged(song)
+    # Not passed on: downloads of it are refused, and the follower keeps its good copy
+    with pytest.raises(SyncError) as e:
+        f.client().download("Band-Two.flac", laptop.library / "x.flac", root="library")
+    assert e.value.status == 409
+    f.sync(Context())
+    assert song.read_bytes() == good and not server.hashes.is_damaged(song)      # put back from the laptop
+    assert (laptop.library / "Band-Two.flac").read_bytes() == good
+    assert server.reports.get(next(iter(server.reports.reports)))["restored"] == ["Band-Two.flac"]
+
+
+def test_edits_that_keep_the_file_time_are_not_damage(pcs):
+    main, _, _, server = pcs
+    server.hashes.worker.join(10)
+    song = main.library / "Band-Three.flac"
+    server.hashes.get(song)
+    st = song.stat()
+    tags.write_tags(song, {"genre": "Jazz"})        # a tagger set to keep the modification time
+    os.utime(song, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert song.stat().st_size == st.st_size        # FLAC padding absorbs the edit: only the content differs
+    assert server.hashes.verify(song) == "changed" and not server.hashes.is_damaged(song)
+
+
+def test_spot_checks_find_damage_on_the_follower(pcs):
+    main, laptop, f, server = pcs
+    laptop.update(follow_get="flac")
+    f.sync(Context())
+    _flip(laptop.library / "Band-One.flac")
+    res = f.sync(Context())                           # a library this small is spot-checked whole
+    assert res["got"] == 1
+    assert (laptop.library / "Band-One.flac").read_bytes() == (main.library / "Band-One.flac").read_bytes()
+    assert server.reports.get(next(iter(server.reports.reports)))["repaired"] == ["Band-One.flac"]

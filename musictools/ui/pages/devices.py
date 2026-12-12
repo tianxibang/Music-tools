@@ -1,5 +1,6 @@
 import sys
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPixmap
@@ -9,10 +10,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHeaderView, QLabel, 
 from ...core.netsync import security, usb
 from ...core.netsync.library import describe_report
 from ...core.netsync.server import SyncServer, local_addresses
-from ...core.util import SETTINGS
+from ...core.util import SETTINGS, plural
 from .. import theme
 from ..main_window import Page
-from ..widgets import Card, LogPanel, Toggle, button, hbox, label
+from ..widgets import Card, LogPanel, Toggle, button, hbox, label, trash_file
 
 STATE_TEXT = {"receiving": "Receiving", "received": "Waiting", "imported": "Added to library",
               "converting": "Converting", "ready": "Ready for phone", "duplicate": "Already in library",
@@ -181,6 +182,17 @@ class DevicesPage(Page):
         devs.add(hbox(self.pair_btn, check, remove, None))
         devs.add(label("After every sync, each device reports whether its copy of your music is complete and "
                        "undamaged. Hover over a result for the files.", "hint", wrap=True))
+        self.damage = label("", wrap=True)
+        self.damage.setStyleSheet(f"color: {theme.ERR};")
+        self.fix_opus = button("Re-create damaged Opus copies", icon="convert",
+                               tip="Move the damaged Opus copies to the trash and convert them again")
+        self.fix_opus.clicked.connect(self.recreate_damaged)
+        verify = self.lock(button("Check this PC's files", icon="health",
+                                  tip="Read every file this PC offers again and compare it with its checksum, to "
+                                      "find files the disk damaged (a few are re-read every hour anyway)"))
+        verify.clicked.connect(self.verify_here)
+        devs.add(self.damage)
+        devs.add(hbox(verify, self.fix_opus, None))
         self.add(devs)
 
         inbox = Card("Sent from your devices", "New music from your phone and other computers is filed into your "
@@ -308,7 +320,64 @@ class DevicesPage(Page):
         self.log.append(f"{self.dev_table.item(row, 0).text()} will check every file at its next sync.")
         self._refresh()
 
+    def verify_here(self):
+        hashes = self.server.hashes
+        if not hashes:
+            QMessageBox.information(self, "Check this PC's files", "Turn on the sync server first.")
+            return
+
+        def job(ctx):
+            counts = hashes.verify_all(progress=lambda i, n: ctx.progress(i, n, f"Checking {i} / {n}"))
+            ctx.log(f"Checked {counts['ok'] + counts['changed'] + counts['damaged']:,} files: {counts['ok']:,} as "
+                    f"they were, {counts['changed']:,} edited since, {counts['damaged']:,} damaged.",
+                    "warn" if counts["damaged"] else "ok")
+
+        self.jobs.start("Checking this PC's files", job, log=self.log, on_done=lambda _: self._refresh())
+
+    def recreate_damaged(self):
+        hashes = self.server.hashes
+        opus_root = Path(SETTINGS.opus).resolve()
+        with hashes.lock:
+            bad = [Path(p) for p in hashes.damaged if Path(p).is_relative_to(opus_root)]
+        if not bad or QMessageBox.question(
+                self, "Re-create Opus copies", f"Move {plural(len(bad), 'damaged Opus copy', 'damaged Opus copies')} "
+                "to the trash and convert them again?") != QMessageBox.Yes:
+            return
+        for p in bad:
+            hashes.forget_damage(p)
+            if p.exists():
+                trash_file(p)
+
+        def job(ctx):
+            from ...core import pipeline
+            pipeline.run(ctx, SETTINGS, ["convert", "art", "loudness"])
+
+        self.jobs.start("Re-creating Opus copies", job, log=self.log, on_done=lambda _: self._refresh())
+
+    def _show_damage(self):
+        hashes = self.server.hashes
+        damaged = dict(hashes.damaged) if hashes else {}
+        opus_root = Path(SETTINGS.opus).resolve()
+        opus = [p for p in damaged if Path(p).is_relative_to(opus_root)]
+        lib = [p for p in damaged if p not in opus]
+        self.fix_opus.setVisible(bool(opus))
+        if not damaged:
+            self.damage.hide()
+            return
+        names = ", ".join(Path(p).name for p in list(damaged)[:4]) + (" …" if len(damaged) > 4 else "")
+        msg = f"⚠ {plural(len(damaged), 'file')} on this PC got damaged on the disk: {names}. "
+        if lib:
+            msg += ("Your devices keep their good copies, and a computer that mirrors the library sends its copy back "
+                    "at its next sync. If none has it, restore it from a backup. ")
+        if opus:
+            msg += "Damaged Opus copies can simply be made again from their sources."
+        self.damage.setText(msg)
+        self.damage.setToolTip("\n".join(f"{p}: {d.get('error', '')}" for p, d in damaged.items()))
+        self.damage.show()
+
     def _changed(self, what):
+        if what == "damaged":
+            self.log.append("A file on this PC is damaged, or one was restored: see Paired devices.", "warn")
         if what == "inbox":
             self.store.reload()  # new files in the library
         self._refresh()
@@ -322,6 +391,7 @@ class DevicesPage(Page):
         else:
             self.status.setText("Off: your devices can't connect.")
 
+        self._show_damage()
         devices = sorted(s.registry.devices.values(), key=lambda d: d.name.lower())
         self.dev_table.setRowCount(len(devices))
         for r, d in enumerate(devices):
@@ -357,7 +427,8 @@ class DevicesPage(Page):
             tip.append(f"Checked {_ago(r['time'])}: {r['ok']:,} of {r['songs']:,} songs OK, {r['new']:,} new this "
                        f"time, {r['checked']:,} files hashed" + (" (every file)" if r.get("full") else ""))
             for key, title in (("missing", "Missing (couldn't download)"), ("damaged", "Damaged, not fixed yet"),
-                               ("repaired", "Damaged, downloaded again")):
+                               ("repaired", "Damaged, downloaded again"),
+                               ("restored", "Sent back to repair this PC")):
                 if r.get(key):
                     shown = r[key][:15]
                     more = r[key + "_count"] - len(shown)

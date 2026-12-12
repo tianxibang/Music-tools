@@ -19,7 +19,12 @@ Routes (JSON unless noted, everything under /api/v1):
   GET    /pipeline?since=N      pipeline steps, whether it runs, log lines from N on
   POST   /pipeline              start it: {"steps": [...]}; POST /pipeline/cancel stops it
   POST   /library/tags          tag edits from a follower: {path, root, changes: {field: {old, new}}, force}
-  GET    /check                 {"full": true} when this PC asked the device to check every file
+  GET    /head/<path>?root=     the tag part of a FLAC or Opus file (tags, cover, lyrics: see audiofile), for
+                                 tag-only sync; X-Content-SHA256 is the whole file's
+  PUT    /restore?root=&path=   a device's good copy of a file that got damaged on this PC (binary body; taken
+                                 only when it matches the checksum the file had)
+  GET    /check                 {"full": true} when this PC asked the device to check every file, and
+                                 "restore": [{root, path, sha256}] files damaged here that it may have
   POST   /check                 a device's check report: {full, songs, ok, new, checked, repaired, damaged, missing}
                                  (lists of paths, with *_count when they were cut short)
 """
@@ -30,6 +35,7 @@ import re
 import socket
 import threading
 import time
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -131,6 +137,23 @@ class SyncServer:
         self.stopping = threading.Event()
         self.reports = Reports()
 
+    def restore_list(self):
+        """Files damaged on this PC, as devices know them: [{root, path, sha256}]."""
+        if not self.hashes:
+            return []
+        out = []
+        with self.hashes.lock:
+            damaged = dict(self.hashes.damaged)
+        for full, d in damaged.items():
+            for root, base in (("library", self.settings.library), ("opus", self.settings.opus)):
+                try:
+                    rel = Path(full).relative_to(Path(base).resolve())
+                except ValueError:
+                    continue
+                out.append({"root": root, "path": rel.as_posix(), "sha256": d["sha256"]})
+                break
+        return out
+
     def hash_roots(self):
         """What devices download: the Opus export, and the library too once a computer follows this one."""
         roots = [self.settings.opus]
@@ -151,7 +174,7 @@ class SyncServer:
             return
         self.inbox = Inbox(self.settings, self.log, trash=self.trash)
         self.stopping.clear()
-        self.hashes = HashCache()
+        self.hashes = HashCache(on_change=self.on_change)
         self.hashes.fill(self.hash_roots(), self.stopping)
         self.httpd = _HTTPServer(("0.0.0.0", self.port), _Handler, self)
         self.port = self.httpd.server_address[1]
@@ -259,6 +282,7 @@ class _Handler(BaseHTTPRequestHandler):
                        ("PUT", "playlists"): self._playlist_save, ("DELETE", "playlists"): self._playlist_delete,
                        ("GET", "pipeline"): self._pipeline_status, ("POST", "pipeline"): self._pipeline_start,
                        ("GET", "check"): self._check_get, ("POST", "check"): self._check_report,
+                       ("GET", "head"): self._head, ("PUT", "restore"): self._restore,
                        }.get((method, route))
             if not handler:
                 raise ApiError(404, "Not found")
@@ -345,7 +369,37 @@ class _Handler(BaseHTTPRequestHandler):
                     **self.sync.info()})
 
     def _check_get(self, device, rest, query):
-        self._json({"full": self.sync.reports.wants_full(device)})
+        self._json({"full": self.sync.reports.wants_full(device), "restore": self.sync.restore_list()})
+
+    def _head(self, device, rest, query):
+        from .audiofile import read_head
+        path = safe_join(self._root(query), rest)
+        if not path or not path.is_file():
+            raise ApiError(404, "No such file")
+        hashes = self.sync.hashes
+        if hashes and hashes.is_damaged(path):
+            raise ApiError(409, "This file is damaged on the PC")
+        head = read_head(path)
+        if head is None:
+            raise ApiError(404, "This file has no separate tag part")
+        sha = hashes.get(path) if hashes else ""
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(head)))
+        if sha:
+            self.send_header("X-Content-SHA256", sha)
+        self.end_headers()
+        self.wfile.write(head)
+
+    def _restore(self, device, rest, query):
+        path = safe_join(self._root(query), query.get("path", ""))
+        n = self._length()
+        if not path or not self.sync.hashes or not self.sync.hashes.is_damaged(path):
+            raise ApiError(404, "Nothing to restore there")
+        if not self.sync.hashes.restore(path, self.rfile, n):
+            raise ApiError(409, "That copy doesn't match the file as it was")
+        self.sync.log(f"Restored {path.name} from {self._device_name(device)}.", "ok")
+        self._json({"ok": True})
 
     def _check_report(self, device, rest, query):
         report = self.sync.reports.add(device, self._body())
@@ -374,6 +428,8 @@ class _Handler(BaseHTTPRequestHandler):
         path = safe_join(root, rest)
         if not path or not path.is_file():
             raise ApiError(404, "No such file")
+        if self.sync.hashes and self.sync.hashes.is_damaged(path):
+            raise ApiError(409, "This file is damaged on the PC: it's restored from one of your devices")
         size = path.stat().st_size
         start, end = 0, size - 1
         rng = self.headers.get("Range", "")

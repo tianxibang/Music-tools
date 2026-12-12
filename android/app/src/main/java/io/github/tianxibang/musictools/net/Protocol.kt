@@ -82,9 +82,18 @@ data class PairRequest(
 @Serializable
 data class PairResponse(val token: String, val proof: String, val id: String = "", val name: String = "")
 
-/** A file the PC offers. [sha256] is empty until the PC has hashed it (or on PCs older than 4.3). */
+/**
+ * A file the PC offers. [sha256] is empty until the PC has hashed it (or on PCs older than 4.3); [audio] is
+ * the fingerprint of its audio part (see AudioFile), empty for formats without a separate tag part.
+ */
 @Serializable
-data class RemoteFile(val path: String, val size: Long, val mtime: Long = 0, val sha256: String = "")
+data class RemoteFile(
+    val path: String,
+    val size: Long,
+    val mtime: Long = 0,
+    val sha256: String = "",
+    val audio: String = "",
+)
 
 @Serializable
 data class Manifest(val files: List<RemoteFile>, val generated: Long = 0)

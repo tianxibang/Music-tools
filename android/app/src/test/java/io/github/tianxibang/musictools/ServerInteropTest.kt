@@ -3,6 +3,7 @@ package io.github.tianxibang.musictools
 import io.github.tianxibang.musictools.net.CheckReport
 import io.github.tianxibang.musictools.net.SyncClient
 import io.github.tianxibang.musictools.net.SyncException
+import io.github.tianxibang.musictools.sync.AudioFile
 import io.github.tianxibang.musictools.sync.SyncEngine
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -46,6 +47,14 @@ class ServerInteropTest {
         val sha = client.download(item.opusPath, dest, remote.size)
         assertEquals(remote.size, dest.length())
         assertEquals(SyncEngine.sha256(dest), sha)       // checked against the checksum the PC sent
+
+        // The phone and the PC agree on the audio fingerprint, and a tag-only rebuild gives the PC's file
+        val listed = client.manifest().files.first { it.path == item.opusPath }
+        assertEquals(listed.audio, AudioFile.hashes(dest).second)
+        assertTrue(listed.audio.isNotEmpty())
+        val (head, pcSha) = client.head(item.opusPath)
+        val rebuilt = File(dest.parentFile, "rebuilt.opus")
+        assertEquals(pcSha to remote.size, AudioFile.rebuild(dest, head, rebuilt))
         assertArrayEquals("OggS".toByteArray(), dest.readBytes().copyOf(4))
 
         // Check reports: nothing requested yet, and the PC takes a report

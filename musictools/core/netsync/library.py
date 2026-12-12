@@ -19,6 +19,7 @@ from pathlib import Path
 from .. import convert, tags
 from ..jobs import Context
 from ..util import AUDIO_EXTS, converts_to_opus, export_path_for, safe_filename, trash as util_trash
+from . import audiofile
 from .security import state_dir
 
 ACCEPTED = AUDIO_EXTS
@@ -48,6 +49,8 @@ def manifest(root, hashes=None):
                 f = {"path": p.relative_to(root).as_posix(), "size": st.st_size, "mtime": int(st.st_mtime)}
                 if hashes is not None and (sha := hashes.known(p, st)):
                     f["sha256"] = sha
+                    if audio := hashes.known_audio(p, st):
+                        f["audio"] = audio
                 files.append(f)
     return files
 
@@ -65,7 +68,7 @@ def sha256_file(path, check=None):
 class Reports:
     """What each device found when it last checked its copy of the music against this PC, and which devices
     were asked to check every file at their next sync. Kept in the state folder."""
-    LISTS = ("repaired", "damaged", "missing")
+    LISTS = ("repaired", "damaged", "missing", "restored")
     LIMIT = 100         # paths kept per list; the counts stay exact
 
     def __init__(self):
@@ -138,29 +141,58 @@ def describe_report(r):
 
 
 class HashCache:
-    """SHA-256 of the files the server offers, so devices can check what they downloaded (and the copies they
-    already have). Hashing the whole library takes a while, so it's remembered by path, size and modification
-    time (in the state folder) and filled in the background; the manifest lists only the hashes known so far."""
+    """Checksums of the files the server offers: the SHA-256 of each file and of its audio part (see audiofile).
+    Devices check what they download against them, and keep tag-only changes cheap. Hashing the whole library
+    takes a while, so they're remembered by path, size and modification time (in the state folder) and
+    filled in the background; the manifest lists only the ones known so far.
 
-    def __init__(self, name="hashes.json"):
+    The same records catch damage on this PC: a file whose content changed while its size and time didn't
+    wasn't edited, the disk changed it. Spot-checks re-read a few files every hour (verify_all re-reads
+    all of them); when the audio changed and the file no longer decodes cleanly, it's marked damaged: its
+    good checksum is kept (so no device takes the damaged copy), it isn't served, and a device that still
+    has the good copy can send it back (restore)."""
+
+    SPOT_EVERY = 3600           # seconds between spot-checks
+    SPOT_SHARE = 50             # each spot-check re-reads 1/50 of the files (at least 10)
+
+    def __init__(self, name="hashes.json", on_change=None):
         self.path = state_dir() / name
         self.lock = threading.Lock()
         self.dirty = False
         self.worker = None
+        self.last_spot = 0.0
+        self.on_change = on_change or (lambda what: None)
         try:
-            self.data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            self.data = {}
+            data = {}
+        if "files" not in data:     # the first version kept only {path: [size, mtime_ns, sha]}
+            data = {"files": data}
+        self.data = {k: v for k, v in data["files"].items() if isinstance(v, list) and len(v) >= 3}
+        self.damaged = data.get("damaged", {})
 
     @staticmethod
     def _key(st):
         return [st.st_size, st.st_mtime_ns]
 
-    def known(self, path, st=None):
+    @staticmethod
+    def _k(path):
+        """The record's name: the file's real path, however it was reached."""
+        return os.path.realpath(path)
+
+    def _entry(self, path, st=None):
         st = st or Path(path).stat()
         with self.lock:
-            e = self.data.get(str(path))
-        return e[2] if e and e[:2] == self._key(st) else ""
+            e = self.data.get(self._k(path))
+        return e if e and e[:2] == self._key(st) and len(e) >= 5 else None
+
+    def known(self, path, st=None):
+        e = self._entry(path, st)
+        return e[2] if e else ""
+
+    def known_audio(self, path, st=None):
+        e = self._entry(path, st)
+        return e[3] if e else ""
 
     def get(self, path, check=None):
         """The file's SHA-256, hashing it now if it isn't known (or changed since)."""
@@ -168,25 +200,126 @@ class HashCache:
         st = path.stat()
         if sha := self.known(path, st):
             return sha
-        sha = sha256_file(path, check)
+        sha, audio = audiofile.hashes(path, check)
         if self._key(path.stat()) == self._key(st):     # not changed while we read it
             with self.lock:
-                self.data[str(path)] = [*self._key(st), sha]
+                self.data[self._k(path)] = [*self._key(st), sha, audio, time.time()]
                 self.dirty = True
         return sha
+
+    def is_damaged(self, path):
+        with self.lock:
+            return self._k(path) in self.damaged
+
+    def verify(self, path):
+        """Read a known file again. Returns "ok", "changed" (a real edit: its new checksums are taken) or
+        "damaged" (the audio changed by itself and doesn't decode cleanly any more)."""
+        path, k = Path(path), self._k(path)
+        with self.lock:
+            e = self.data.get(k)
+        if not e or k in self.damaged:
+            return "ok"
+        st = path.stat()
+        sha, audio = audiofile.hashes(path)
+        if sha == e[2]:
+            with self.lock:
+                e[4:] = [time.time()]
+                self.dirty = True
+            return "ok"
+        same_time = e[:2] == self._key(st)
+        if same_time and audio and audio != e[3] and (err := decode_error(path)):
+            with self.lock:
+                self.damaged[k] = {"sha256": e[2], "size": e[0], "mtime_ns": e[1], "found": time.time(),
+                                           "error": err}
+                self.dirty = True
+            self.save()
+            self.on_change("damaged")
+            return "damaged"
+        # Edited (a new time or size), or edited by a tool that keeps the old time: tags only, or it still
+        # decodes cleanly. Take the new version.
+        with self.lock:
+            self.data[k] = [*self._key(st), sha, audio, time.time()]
+            self.dirty = True
+        return "changed"
+
+    def restore(self, path, stream, size):
+        """Put back a damaged file from a device's good copy. The copy must match the checksum the file had
+        before it was damaged. Returns True when the file was restored."""
+        path, k = Path(path), self._k(path)
+        with self.lock:
+            d = self.damaged.get(k)
+        if not d or size != d["size"]:
+            return False
+        tmp = path.with_name(f".{path.name}.restore")
+        h = hashlib.sha256()
+        try:
+            with open(tmp, "wb") as f:
+                left = size
+                while left > 0 and (chunk := stream.read(min(1 << 20, left))):
+                    f.write(chunk)
+                    h.update(chunk)
+                    left -= len(chunk)
+            if left or h.hexdigest() != d["sha256"]:
+                return False
+            os.utime(tmp, ns=(d["mtime_ns"], d["mtime_ns"]))    # as it was: nothing changed for the devices
+            os.replace(tmp, path)
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+        with self.lock:
+            self.damaged.pop(k, None)
+            self.data[k] = [d["size"], d["mtime_ns"], d["sha256"], audiofile.hashes(path)[1], time.time()]
+            self.dirty = True
+        self.save()
+        self.on_change("damaged")
+        return True
+
+    def forget_damage(self, path):
+        """The user dealt with it (e.g. replaced the file): stop treating it as damaged."""
+        with self.lock:
+            self.damaged.pop(self._k(path), None)
+            self.data.pop(self._k(path), None)
+            self.dirty = True
+        self.save()
+        self.on_change("damaged")
 
     def save(self):
         with self.lock:
             if not self.dirty:
                 return
-            data = json.dumps(self.data, separators=(",", ":"))
+            data = json.dumps({"files": self.data, "damaged": self.damaged}, separators=(",", ":"))
             self.dirty = False
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(data, encoding="utf-8")
         os.replace(tmp, self.path)
 
+    def _spot_check(self, stop, everything=False, progress=None):
+        with self.lock:
+            entries = sorted((e[4], k) for k, e in self.data.items() if len(e) >= 5 and k not in self.damaged)
+        if not everything:
+            entries = entries[:max(10, len(entries) // self.SPOT_SHARE)]
+        counts = {"ok": 0, "changed": 0, "damaged": 0}
+        for i, (_, k) in enumerate(entries, 1):
+            if stop and stop.is_set():
+                break
+            try:
+                counts[self.verify(k)] += 1
+            except OSError:
+                continue
+            if progress:
+                progress(i, len(entries))
+            if i % 50 == 0:
+                self.save()
+        self.save()
+        return counts
+
+    def verify_all(self, stop=None, progress=None):
+        """Re-read every known file now (the "Check this PC's files" button). Returns the counts."""
+        return self._spot_check(stop, everything=True, progress=progress)
+
     def fill(self, roots, stop=None):
-        """Hash every file under roots that isn't known yet, in a background thread (one at a time)."""
+        """Hash every file under roots that isn't known yet, then spot-check a few known ones (at most once an
+        hour), in a background thread (one at a time)."""
         if self.worker and self.worker.is_alive():
             return
         roots = [Path(r) for r in roots]
@@ -210,10 +343,30 @@ class HashCache:
                 for k in [k for k in self.data if not os.path.exists(k)]:
                     del self.data[k]
                     self.dirty = True
+                for k in [k for k in self.damaged if not os.path.exists(k)]:
+                    del self.damaged[k]
+                    self.dirty = True
             self.save()
+            if time.time() - self.last_spot >= self.SPOT_EVERY and not (stop and stop.is_set()):
+                self.last_spot = time.time()
+                self._spot_check(stop)
 
         self.worker = threading.Thread(target=work, daemon=True, name="hash-cache")
         self.worker.start()
+
+
+def decode_error(path):
+    """The first error ffmpeg reports while decoding a file with all its checksums checked, or "" when it
+    plays cleanly (or there's no ffmpeg to ask)."""
+    import subprocess
+    from ..util import NO_WINDOW, find_tool
+    ffmpeg = find_tool("ffmpeg")
+    if not ffmpeg:
+        return ""
+    p = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-err_detect", "crccheck+bitstream", "-i", str(path),
+                        "-map", "0:a", "-f", "null", "-"], capture_output=True, creationflags=NO_WINDOW)
+    err = p.stderr.decode("utf-8", "replace").strip()
+    return err.splitlines()[0] if err else ("" if p.returncode == 0 else f"ffmpeg exited with {p.returncode}")
 
 
 def flac_md5(path):
