@@ -74,11 +74,11 @@ class TrackIndex:
 
 def summary(library, opus):
     """Totals for the stats screen."""
-    def walk(root, ext):
+    def walk(root, exts):
         count = size = 0
         for dirpath, _, files in os.walk(root):
             for f in files:
-                if f.lower().endswith(ext):
+                if f.lower().endswith(exts):
                     count += 1
                     try:
                         size += os.path.getsize(os.path.join(dirpath, f))
@@ -87,10 +87,11 @@ def summary(library, opus):
         return count, size
 
     flac_count, flac_bytes = walk(library, ".flac")
+    song_count, library_bytes = walk(library, tuple(AUDIO_EXTS))     # every song, lossless or not
     opus_count, opus_bytes = walk(opus, ".opus")
     pending = len(convert.status(library, opus)["pending"]) if Path(library).is_dir() else 0
-    return {"flac_count": flac_count, "flac_bytes": flac_bytes, "opus_count": opus_count,
-            "opus_bytes": opus_bytes, "pending": pending}
+    return {"song_count": song_count, "library_bytes": library_bytes, "flac_count": flac_count,
+            "flac_bytes": flac_bytes, "opus_count": opus_count, "opus_bytes": opus_bytes, "pending": pending}
 
 
 # ------------------------------------------------------------------------ tag edits from followers

@@ -57,7 +57,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
         return try {
             val manual = inputData.getBoolean(KEY_MANUAL, false)
-            val result = SyncEngine(applicationContext, log, retryFailed = manual).run()
+            val full = inputData.getBoolean(KEY_FULL, false)
+            val result = SyncEngine(applicationContext, log, retryFailed = manual, fullCheck = full).run()
             log.finish(result.summary(), null)
             Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -92,6 +93,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     companion object {
         private val running = Mutex()
         private const val KEY_MANUAL = "manual"
+        private const val KEY_FULL = "full"
         const val CHANNEL = "sync"
         private const val NOTIFICATION_ID = 1
         private const val ONE_TIME = "sync-now"
@@ -109,10 +111,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 if (Prefs.get(context).settings.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
             ).build()
 
-        fun syncNow(context: Context) {
+        /** [full]: also check every file on the phone against the PC's checksums. */
+        fun syncNow(context: Context, full: Boolean = false) {
             val req = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .setInputData(workDataOf(KEY_MANUAL to true))
+                .setInputData(workDataOf(KEY_MANUAL to true, KEY_FULL to full))
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(ONE_TIME, ExistingWorkPolicy.KEEP, req)
         }

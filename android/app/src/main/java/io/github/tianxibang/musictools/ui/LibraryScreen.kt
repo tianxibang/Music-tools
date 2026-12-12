@@ -127,8 +127,11 @@ fun LibraryScreen() {
                 val sum = snap.library.summary
                 Section("On your PC") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Stat("FLAC songs", "%,d".format(sum.flacCount), Modifier.weight(1f))
-                        Stat("Lossless", bytes(sum.flacBytes), Modifier.weight(1f))
+                        val old = sum.songCount == 0      // a PC from before 4.3 only counts FLACs
+                        Stat(if (old) "FLAC songs" else "Songs", "%,d".format(if (old) sum.flacCount else sum.songCount),
+                            Modifier.weight(1f))
+                        Stat(if (old) "Lossless" else "Library", bytes(if (old) sum.flacBytes else sum.libraryBytes),
+                            Modifier.weight(1f))
                         Stat("Opus", bytes(sum.opusBytes), Modifier.weight(1f))
                     }
                     if (sum.pending > 0) Hint("${sum.pending} waiting to be converted (run the pipeline in the PC tab)")

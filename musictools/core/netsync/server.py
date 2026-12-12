@@ -4,8 +4,10 @@ Routes (JSON unless noted, everything under /api/v1):
   GET    /info                  no auth: name, id, fingerprint, whether pairing is required
   POST   /pair                  pairing with a one-time code, returns a token
   POST   /unpair                a device removes itself
-  GET    /manifest?root=        files of the Opus export (or root=library: the FLAC library): [{path, size, mtime}]
-  GET    /files/<path>?root=    download one file (binary, supports Range)
+  GET    /manifest?root=        files of the Opus export (or root=library: the FLAC library):
+                                 [{path, size, mtime, sha256 (once hashed)}]
+  GET    /files/<path>?root=    download one file (binary, supports Range; a whole file comes with its SHA-256
+                                 in X-Content-SHA256)
   PUT    /inbox?name=&sha256=   upload a FLAC for the library (binary body)
   GET    /inbox                 this device's inbox items
   GET    /inbox/<id>            one item: state, opus_path when ready
@@ -17,6 +19,9 @@ Routes (JSON unless noted, everything under /api/v1):
   GET    /pipeline?since=N      pipeline steps, whether it runs, log lines from N on
   POST   /pipeline              start it: {"steps": [...]}; POST /pipeline/cancel stops it
   POST   /library/tags          tag edits from a follower: {path, root, changes: {field: {old, new}}, force}
+  GET    /check                 {"full": true} when this PC asked the device to check every file
+  POST   /check                 a device's check report: {full, songs, ok, new, checked, repaired, damaged, missing}
+                                 (lists of paths, with *_count when they were cut short)
 """
 
 import ipaddress
@@ -30,7 +35,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..util import APP_VERSION
 from . import PORT, PROTOCOL
-from .library import Inbox, manifest, safe_join
+from .library import HashCache, Inbox, Reports, manifest, safe_join
 from .security import Identity, PairingSession, Registry, server_proof
 from .tools import (RemotePipeline, TrackIndex, apply_tag_edits, delete_playlist, library_file, list_playlists,
                     save_playlist, summary)
@@ -122,6 +127,16 @@ class SyncServer:
         self.pairing = None
         self.httpd = None
         self.discovery = None
+        self.hashes = None
+        self.stopping = threading.Event()
+        self.reports = Reports()
+
+    def hash_roots(self):
+        """What devices download: the Opus export, and the library too once a computer follows this one."""
+        roots = [self.settings.opus]
+        if any(d.kind == "pc" for d in self.registry.devices.values()):
+            roots.append(self.settings.library)
+        return roots
 
     @property
     def require_pairing(self):
@@ -135,6 +150,9 @@ class SyncServer:
         if self.httpd:
             return
         self.inbox = Inbox(self.settings, self.log, trash=self.trash)
+        self.stopping.clear()
+        self.hashes = HashCache()
+        self.hashes.fill(self.hash_roots(), self.stopping)
         self.httpd = _HTTPServer(("0.0.0.0", self.port), _Handler, self)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -160,6 +178,9 @@ class SyncServer:
         if self.inbox:
             self.inbox.stop()
             self.inbox = None
+        self.stopping.set()
+        if self.hashes:
+            self.hashes.save()
         self.pairing = None
         self.log("Sync server stopped.")
         self.on_change("server")
@@ -237,6 +258,7 @@ class _Handler(BaseHTTPRequestHandler):
                        ("GET", "playlists"): self._playlists,
                        ("PUT", "playlists"): self._playlist_save, ("DELETE", "playlists"): self._playlist_delete,
                        ("GET", "pipeline"): self._pipeline_status, ("POST", "pipeline"): self._pipeline_start,
+                       ("GET", "check"): self._check_get, ("POST", "check"): self._check_report,
                        }.get((method, route))
             if not handler:
                 raise ApiError(404, "Not found")
@@ -322,8 +344,17 @@ class _Handler(BaseHTTPRequestHandler):
         self._json({"token": token, "proof": server_proof(session.code, fp, nonce, device_id),
                     **self.sync.info()})
 
+    def _check_get(self, device, rest, query):
+        self._json({"full": self.sync.reports.wants_full(device)})
+
+    def _check_report(self, device, rest, query):
+        report = self.sync.reports.add(device, self._body())
+        self.sync.on_change("devices")
+        self._json({"ok": True, "full": report["full"]})
+
     def _unpair(self, device, rest, query):
         self.sync.registry.remove(device)
+        self.sync.reports.forget(device)
         self.sync.on_change("devices")
         self._json({"ok": True})
 
@@ -333,7 +364,10 @@ class _Handler(BaseHTTPRequestHandler):
         return s.library if query.get("root") == "library" else s.opus
 
     def _manifest(self, device, rest, query):
-        self._json({"files": manifest(self._root(query)), "generated": int(time.time())})
+        hashes = self.sync.hashes
+        self._json({"files": manifest(self._root(query), hashes), "generated": int(time.time())})
+        if hashes:
+            hashes.fill(self.sync.hash_roots(), self.sync.stopping)    # new or changed files, for next time
 
     def _file(self, device, rest, query):
         root = self._root(query)
@@ -353,8 +387,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
+        sha = self.sync.hashes.get(path) if self.sync.hashes and not m else ""
         self.send_response(206 if m else 200)
         self.send_header("Content-Type", "application/octet-stream")
+        if sha:
+            self.send_header("X-Content-SHA256", sha)
         self.send_header("Content-Length", str(end - start + 1))
         self.send_header("Accept-Ranges", "bytes")
         if m:

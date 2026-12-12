@@ -134,10 +134,18 @@ class SyncClient(
     fun manifest(): Manifest = call(request(url("manifest")).get().build())
 
     /** Download an export file into [dest] via a temp file, so a cut connection never leaves half a song. */
-    fun download(path: String, dest: File, expectedSize: Long, progress: (Long) -> Unit = {}) {
+    /**
+     * The size and the checksum are checked: the one the PC sends with the file, else [expectedSha256] from
+     * the manifest. Returns the file's SHA-256.
+     */
+    fun download(path: String, dest: File, expectedSize: Long, expectedSha256: String = "",
+                 progress: (Long) -> Unit = {}): String {
         val tmp = File(dest.parentFile, ".${dest.name}.part")
         dest.parentFile?.mkdirs()
+        val md = MessageDigest.getInstance("SHA-256")
+        var expected = expectedSha256
         execute(request(url("files/$path")).get().build()).use { resp ->
+            resp.header("X-Content-SHA256")?.let { expected = it }
             resp.body!!.byteStream().use { input ->
                 tmp.outputStream().use { out ->
                     val buf = ByteArray(1 shl 16)
@@ -146,6 +154,7 @@ class SyncClient(
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        md.update(buf, 0, n)
                         total += n
                         progress(total)
                     }
@@ -156,10 +165,16 @@ class SyncClient(
             tmp.delete()
             throw SyncException(0, "Download of ${dest.name} was incomplete")
         }
+        val sha = md.digest().toHex()
+        if (expected.isNotEmpty() && !sha.equals(expected, ignoreCase = true)) {
+            tmp.delete()
+            throw SyncException(0, "Download of ${dest.name} arrived damaged; it's tried again next sync")
+        }
         if (!tmp.renameTo(dest)) {
             dest.delete()
             if (!tmp.renameTo(dest)) throw IOException("Couldn't save ${dest.name}")
         }
+        return sha
     }
 
     fun upload(file: File, sha256: String, progress: (Long) -> Unit = {}): InboxItem {
@@ -194,6 +209,23 @@ class SyncClient(
     // --- phone tools. A PC running an older Music Tools answers 404 to these.
 
     fun library(): LibraryResponse = call(request(url("library")).get().build())
+
+    /** Whether the PC asked for every file to be checked (false from PCs before 4.3). */
+    fun checkRequested(): Boolean = try {
+        call<CheckRequest>(request(url("check")).get().build()).full
+    } catch (e: SyncException) {
+        if (e.status == 404) false else throw e
+    }
+
+    /** Tell the PC what the check found. Older PCs don't take reports, which is fine. */
+    fun sendReport(report: CheckReport) {
+        val body = json.encodeToString(CheckReport.serializer(), report).toRequestBody(jsonType)
+        try {
+            execute(request(url("check")).post(body).build()).close()
+        } catch (e: SyncException) {
+            if (e.status != 404) throw e
+        }
+    }
 
     fun playlists(): List<Playlist> = call<PlaylistList>(request(url("playlists")).get().build()).playlists
 

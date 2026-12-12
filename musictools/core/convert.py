@@ -62,7 +62,8 @@ def status(library, opus):
     # Opus files whose source is gone, and copies of files that are converted now (e.g. an Atmos .m4a)
     orphans = [p for p in audio_files(opus) if p not in expected]
     pending = [f for f, o in pairs if not o.exists()] + [f for f, c in lossy if not c.exists()]
-    return {"flac": len(pairs), "pending": pending, "orphans": orphans}
+    # flac: the files that get converted; songs: every song in the library, converted or copied as it is
+    return {"flac": len(pairs), "songs": len(pairs) + len(lossy), "pending": pending, "orphans": orphans}
 
 
 def convert(ctx, library, opus, bitrate=128, jobs=4, dry=False):

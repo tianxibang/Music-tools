@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHeaderView, QLabel, 
                                QTableWidgetItem, QVBoxLayout)
 
 from ...core.netsync import security, usb
+from ...core.netsync.library import describe_report
 from ...core.netsync.server import SyncServer, local_addresses
 from ...core.util import SETTINGS
 from .. import theme
@@ -166,14 +167,20 @@ class DevicesPage(Page):
         self.add(card)
 
         devs = Card("Paired devices", "Phones and computers that sync with this PC.", icon="phone")
-        self.dev_table = _table(["Device", "Type", "Last seen", "Address"], [260, 90, 140])
+        self.dev_table = _table(["Device", "Type", "Last seen", "Address", "Last check"], [220, 70, 110, 130])
         self.dev_table.setMinimumHeight(150)
         devs.add(self.dev_table)
         self.pair_btn = button("Pair a device…", "primary", "plus")
         self.pair_btn.clicked.connect(self.pair)
         remove = button("Remove", "danger", "trash", "Unpair: the device has to pair again to sync")
         remove.clicked.connect(self.remove)
-        devs.add(hbox(self.pair_btn, remove, None))
+        check = button("Check now", icon="health", tip="Ask the selected device to check every file it has against "
+                                                      "this PC's checksums at its next sync, and fix what's damaged "
+                                                      "or missing")
+        check.clicked.connect(self.request_check)
+        devs.add(hbox(self.pair_btn, check, remove, None))
+        devs.add(label("After every sync, each device reports whether its copy of your music is complete and "
+                       "undamaged. Hover over a result for the files.", "hint", wrap=True))
         self.add(devs)
 
         inbox = Card("Sent from your devices", "New music from your phone and other computers is filed into your "
@@ -288,8 +295,18 @@ class DevicesPage(Page):
         if QMessageBox.question(self, "Remove device", f"Unpair “{name}”? It will have to pair again to sync.") \
                 == QMessageBox.Yes:
             self.server.registry.remove(dev_id)
+            self.server.reports.forget(dev_id)
             self.log.append(f"Removed {name}.", "warn")
             self._refresh()
+
+    def request_check(self):
+        row = self.dev_table.currentRow()
+        if row < 0:
+            QMessageBox.information(self, "Check now", "Select a device in the list first.")
+            return
+        self.server.reports.request(self.dev_table.item(row, 0).data(Qt.UserRole))
+        self.log.append(f"{self.dev_table.item(row, 0).text()} will check every file at its next sync.")
+        self._refresh()
 
     def _changed(self, what):
         if what == "inbox":
@@ -312,7 +329,8 @@ class DevicesPage(Page):
             name.setData(Qt.UserRole, d.id)
             cells = [name, QTableWidgetItem("Phone" if d.kind == "phone" else "PC"),
                      QTableWidgetItem(_ago(d.last_seen)),
-                     QTableWidgetItem("USB" if d.last_ip in ("127.0.0.1", "::1") else d.last_ip)]
+                     QTableWidgetItem("USB" if d.last_ip in ("127.0.0.1", "::1") else d.last_ip),
+                     self._check_cell(d.id)]
             for c, item in enumerate(cells):
                 self.dev_table.setItem(r, c, item)
 
@@ -328,3 +346,25 @@ class DevicesPage(Page):
                 st.setToolTip(i.detail)
             for c, item in enumerate((f, st, QTableWidgetItem(i.library_path))):
                 self.inbox_table.setItem(r, c, item)
+
+    def _check_cell(self, device):
+        r = self.server.reports.get(device)
+        item = QTableWidgetItem(describe_report(r))
+        bad = r and (r.get("missing_count") or r.get("damaged_count"))
+        item.setForeground(QColor(theme.ERR if bad else theme.OK if r else theme.MUTED))
+        tip = []
+        if r:
+            tip.append(f"Checked {_ago(r['time'])}: {r['ok']:,} of {r['songs']:,} songs OK, {r['new']:,} new this "
+                       f"time, {r['checked']:,} files hashed" + (" (every file)" if r.get("full") else ""))
+            for key, title in (("missing", "Missing (couldn't download)"), ("damaged", "Damaged, not fixed yet"),
+                               ("repaired", "Damaged, downloaded again")):
+                if r.get(key):
+                    shown = r[key][:15]
+                    more = r[key + "_count"] - len(shown)
+                    tip.append(f"{title}:\n  " + "\n  ".join(shown) + (f"\n  … and {more} more" if more > 0 else ""))
+        if self.server.reports.wants_full(device):
+            item.setText("Check requested · at the next sync")
+            item.setForeground(QColor(theme.WARN))
+            tip.insert(0, "This device checks every file the next time it syncs.")
+        item.setToolTip("\n\n".join(tip) or "This device hasn't sent a check yet (it needs Music Tools 4.3).")
+        return item

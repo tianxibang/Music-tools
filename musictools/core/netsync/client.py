@@ -83,8 +83,9 @@ class Client:
     def manifest(self, root="opus"):
         return self.request("GET", f"manifest?{urlencode({'root': root})}")["files"]
 
-    def download(self, rel, dest, size=None, mtime=None, root="opus", progress=None):
-        """Stream a file to dest via a temp file; checks the size and sets the PC's modification time."""
+    def download(self, rel, dest, size=None, mtime=None, root="opus", progress=None, sha256=None):
+        """Stream a file to dest via a temp file; checks the size and the checksum (the one the PC sends with
+        the file, or sha256 from the manifest) and sets the PC's modification time. Returns the SHA-256."""
         conn, _ = self._connect(timeout=120)
         tmp = dest.with_name(f".{dest.name}.part")
         try:
@@ -100,18 +101,25 @@ class Client:
                     msg = f"HTTP {resp.status}"
                 raise SyncError(resp.status, msg)
             dest.parent.mkdir(parents=True, exist_ok=True)
+            expected = (resp.getheader("X-Content-SHA256") or sha256 or "").lower()
             got = 0
+            h = hashlib.sha256()
             with open(tmp, "wb") as f:
                 while chunk := resp.read(1 << 20):
                     f.write(chunk)
+                    h.update(chunk)
                     got += len(chunk)
                     if progress:
                         progress(got)
             if size is not None and got != size:
                 raise SyncError(0, f"Download of {rel} was incomplete")
+            if expected and h.hexdigest() != expected:
+                raise SyncError(0, f"Download of {rel} arrived damaged (checksum mismatch); it's tried again "
+                                   f"next sync")
             if mtime is not None:
                 os.utime(tmp, (mtime, mtime))
             os.replace(tmp, dest)
+            return h.hexdigest()
         finally:
             conn.close()
             if tmp.exists():
@@ -133,6 +141,23 @@ class Client:
         return self.request("POST", "library/tags", {
             "path": rel, "root": root, "force": force,
             "changes": {k: {"old": old, "new": new} for k, (old, new) in changes.items()}})
+
+    def check_requested(self):
+        """Whether the main PC asked for every file to be checked (False from PCs that can't ask)."""
+        try:
+            return bool(self.request("GET", "check").get("full"))
+        except SyncError as e:
+            if e.status == 404:
+                return False
+            raise
+
+    def send_report(self, report):
+        """Tell the main PC what the last check found. Older PCs don't take reports: that's fine."""
+        try:
+            self.request("POST", "check", report)
+        except SyncError as e:
+            if e.status != 404:
+                raise
 
     def inbox(self, item_id=None):
         return self.request("GET", "inbox" + (f"/{item_id}" if item_id else ""))

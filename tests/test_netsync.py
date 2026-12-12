@@ -151,6 +151,43 @@ def test_range_download(env):
     assert data == (b"opus data " * 1000)[5:15]
 
 
+def test_downloads_carry_a_checksum(env, monkeypatch):
+    server, tmp = env
+    c = paired(server)
+    data = b"opus data " * 1000
+    want = hashlib.sha256(data).hexdigest()
+    server.hashes.worker.join(5)                      # filled in the background after start
+    assert c.manifest()[0]["sha256"] == want
+    dest = tmp / "got" / "Song.opus"
+    assert c.download("Artist/Song.opus", dest, len(data)) == want and dest.read_bytes() == data
+
+    # Bytes damaged on the way (same size): refused, nothing saved
+    import http.client
+    real = http.client.HTTPResponse.read
+
+    def flip(self, amt=None):
+        chunk = real(self, amt)
+        return chunk[:1].swapcase() + chunk[1:] if chunk else chunk
+    monkeypatch.setattr(http.client.HTTPResponse, "read", flip)
+    dest2 = tmp / "got" / "Again.opus"
+    with pytest.raises(SyncError, match="damaged"):
+        c.download("Artist/Song.opus", dest2, len(data))
+    assert not dest2.exists() and not list((tmp / "got").glob(".*part"))
+
+
+def test_checksum_cache_follows_changes(env):
+    server, tmp = env
+    song = tmp / "opus" / "Artist" / "Song.opus"
+    server.hashes.worker.join(5)
+    old = server.hashes.known(song)
+    song.write_bytes(b"new data")
+    assert server.hashes.known(song) == ""                         # changed: not trusted any more
+    assert server.hashes.get(song) == hashlib.sha256(b"new data").hexdigest()
+    server.hashes.save()
+    from musictools.core.netsync.library import HashCache
+    assert HashCache().known(song) == hashlib.sha256(b"new data").hexdigest() != old   # remembered
+
+
 def test_only_local_network():
     for ip in ("192.168.1.20", "10.0.0.5", "172.16.3.3", "127.0.0.1", "::1", "fe80::1", "::ffff:192.168.0.2"):
         assert is_local(ip), ip
@@ -263,7 +300,7 @@ def test_library_lists_tracks_with_tags(env):
     assert t["tags"]["artist"] == "Band" and t["tags"]["album"] == "Album" and t["tags"]["genre"] == "Rock"
     assert t["duration"] > 0.5
     assert t["source"] == "16-bit / 44.1 kHz"
-    assert res["summary"]["flac_count"] == 3 and res["summary"]["pending"] == 0
+    assert res["summary"]["flac_count"] == res["summary"]["song_count"] == 3 and res["summary"]["pending"] == 0
 
 
 @needs_tools

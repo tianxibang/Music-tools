@@ -1,5 +1,6 @@
 package io.github.tianxibang.musictools
 
+import io.github.tianxibang.musictools.net.CheckReport
 import io.github.tianxibang.musictools.net.SyncClient
 import io.github.tianxibang.musictools.net.SyncException
 import io.github.tianxibang.musictools.sync.SyncEngine
@@ -42,9 +43,15 @@ class ServerInteropTest {
 
         val remote = client.manifest().files.first { it.path == item.opusPath }
         val dest = File(Files.createTempDirectory("phone").toFile(), item.opusPath)
-        client.download(item.opusPath, dest, remote.size)
+        val sha = client.download(item.opusPath, dest, remote.size)
         assertEquals(remote.size, dest.length())
+        assertEquals(SyncEngine.sha256(dest), sha)       // checked against the checksum the PC sent
         assertArrayEquals("OggS".toByteArray(), dest.readBytes().copyOf(4))
+
+        // Check reports: nothing requested yet, and the PC takes a report
+        assertEquals(false, client.checkRequested())
+        client.sendReport(CheckReport(full = false, songs = 1, ok = 1, new = 1, checked = 0,
+            repaired = emptyList(), damaged = emptyList(), missing = emptyList()))
 
         client.acknowledge(item.id)
         assertEquals(0, client.inbox().size)
@@ -54,6 +61,7 @@ class ServerInteropTest {
         val track = lib.tracks.first { it.path == item.opusPath }
         assertEquals("Phone", track.artist)
         assertEquals(1, lib.summary.flacCount)
+        assertEquals(1, lib.summary.songCount)
         client.savePlaylist("Interop mix", listOf(item.opusPath))
         assertEquals(listOf(item.opusPath), client.playlists().first { it.name == "Interop mix" }.tracks)
         client.deletePlaylist("Interop mix")

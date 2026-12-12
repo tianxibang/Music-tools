@@ -6,6 +6,7 @@ import io.github.tianxibang.musictools.data.LibraryCache
 import io.github.tianxibang.musictools.data.LibrarySnapshot
 import io.github.tianxibang.musictools.data.Prefs
 import io.github.tianxibang.musictools.data.Selection
+import io.github.tianxibang.musictools.net.CheckReport
 import io.github.tianxibang.musictools.net.Connection
 import io.github.tianxibang.musictools.net.InboxItem
 import io.github.tianxibang.musictools.net.SyncClient
@@ -42,6 +43,13 @@ data class Failed(val path: String, val size: Long, val mtime: Long, val error: 
 /** Automatic syncs give up on a file after this many failures in a row; "Sync now" still tries. */
 const val AUTO_RETRIES = 3
 
+/** The checksum of a file on the phone, valid while its size and modification time stay the same. */
+@Serializable
+data class LocalHash(val size: Long, val mtime: Long, val sha256: String)
+
+@Serializable
+data class LocalHashes(val files: Map<String, LocalHash> = emptyMap())
+
 @Serializable
 data class PendingStore(val items: List<Pending> = emptyList(), val failed: List<Failed> = emptyList())
 
@@ -71,7 +79,16 @@ class SyncResult {
     }
 }
 
-class SyncEngine(private val context: Context, private val log: SyncLog, private val retryFailed: Boolean = false) {
+/**
+ * [fullCheck]: hash every song on the phone again instead of trusting the checksums remembered from earlier
+ * syncs (also done when the PC asks for it).
+ */
+class SyncEngine(
+    private val context: Context,
+    private val log: SyncLog,
+    private val retryFailed: Boolean = false,
+    private val fullCheck: Boolean = false,
+) {
     private val prefs = Prefs.get(context)
     private val json = Json { ignoreUnknownKeys = true }
     private val pendingFile = prefs.pendingFile(context)
@@ -79,6 +96,18 @@ class SyncEngine(private val context: Context, private val log: SyncLog, private
 
     private fun loadPending(): PendingStore =
         runCatching { json.decodeFromString<PendingStore>(pendingFile.readText()) }.getOrDefault(PendingStore())
+
+    private val hashFile = File(context.filesDir, "hashes.json")
+
+    private fun loadHashes(): MutableMap<String, LocalHash> = runCatching {
+        json.decodeFromString<LocalHashes>(hashFile.readText()).files.toMutableMap()
+    }.getOrDefault(mutableMapOf())
+
+    private fun saveHashes(hashes: Map<String, LocalHash>) {
+        val tmp = File(hashFile.parentFile, hashFile.name + ".tmp")
+        tmp.writeText(json.encodeToString(LocalHashes.serializer(), LocalHashes(hashes.filterKeys { File(it).exists() })))
+        tmp.renameTo(hashFile)
+    }
 
     private fun savePending(store: PendingStore) {
         val tmp = File(pendingFile.parentFile, pendingFile.name + ".tmp")
@@ -104,9 +133,11 @@ class SyncEngine(private val context: Context, private val log: SyncLog, private
         val client = Connection.open(context)
         log.line("Connected to ${pc.name} " + if (client.host == USB_HOST) "by USB cable" else "at ${client.host}", Level.OK)
         try {
+            val full = fullCheck || runCatching { client.checkRequested() }.getOrDefault(false)
+            if (full) log.line("Checking every file on the phone against the PC's checksums")
             sendNewFlacs(client, result)
             finishPending(client, result)
-            mirror(client, result)
+            mirror(client, result, full)
             result.stillFailing = loadPending().failed.size
         } finally {
             if (scan.isNotEmpty()) {
@@ -232,7 +263,7 @@ class SyncEngine(private val context: Context, private val log: SyncLog, private
 
     // --- PC -> phone
 
-    private suspend fun mirror(client: SyncClient, result: SyncResult) {
+    private suspend fun mirror(client: SyncClient, result: SyncResult, full: Boolean) {
         val s = prefs.settings
         val musicDir = File(s.musicDir)
         log.status("Comparing music with the PC…")
@@ -260,29 +291,62 @@ class SyncEngine(private val context: Context, private val log: SyncLog, private
             }
         }
         musicDir.mkdirs()
+        val hashes = loadHashes()
+        var checked = 0
         val wanted = HashMap<String, Long>()
+        // (file, where it goes, why): NEW, CHANGED on the PC, or DAMAGED here
         val todo = files.mapNotNull { rf ->
             val dest = safeChild(musicDir, rf.path) ?: return@mapNotNull null
             wanted[dest.canonicalPath] = rf.size
             // A lyrics edit (a nudged timing) often keeps the size, so those compare times too
             val stale = isLyrics(rf.path) && rf.mtime != 0L && dest.lastModified() / 1000 != rf.mtime
-            if (!dest.exists() || dest.length() != rf.size || stale) rf to dest else null
+            if (!dest.exists()) return@mapNotNull Triple(rf, dest, NEW)
+            if (dest.length() != rf.size || stale) return@mapNotNull Triple(rf, dest, CHANGED)
+            if (rf.sha256.isEmpty()) return@mapNotNull null
+            // Same size: also compare the checksum, so a copy damaged on the way gets fixed.
+            // Each file is hashed once; after that the result is remembered while it stays unchanged.
+            val key = dest.canonicalPath
+            val sha = hashes[key]
+                ?.takeIf { !full && it.size == dest.length() && it.mtime == dest.lastModified() }?.sha256
+                ?: run {
+                    currentCoroutineContext().ensureActive()
+                    if (checked++ == 0) log.line("Checking the music on the phone against the PC's checksums " +
+                        "(once; later only new or changed files)")
+                    log.status("Checking ${dest.name}")
+                    runCatching { sha256(dest) }.getOrNull()
+                        ?.also { hashes[key] = LocalHash(dest.length(), dest.lastModified(), it) }
+                }
+            if (sha != null && sha.equals(rf.sha256, ignoreCase = true)) null else {
+                log.line("${rf.path} on the phone is damaged; downloading it again", Level.WARN)
+                Triple(rf, dest, DAMAGED)
+            }
         }
+        if (checked > 0) saveHashes(hashes)
         val extras = if (s.keepExtraFiles) emptyList() else musicDir.walkTopDown()
             .filter { it.isFile && it.extension.lowercase() in MIRRORED && it.canonicalPath !in wanted }
             .toList()
 
-        todo.forEachIndexed { i, (rf, dest) ->
+        var new = 0
+        val repaired = mutableListOf<String>()
+        val damaged = mutableListOf<String>()
+        val missing = mutableListOf<String>()
+        todo.forEachIndexed { i, (rf, dest, why) ->
             currentCoroutineContext().ensureActive()
             log.status("Downloading ${dest.name}", i, todo.size)
             try {
-                client.download(rf.path, dest, rf.size) { got -> log.progress(got, rf.size) }
+                val sha = client.download(rf.path, dest, rf.size, rf.sha256) { got -> log.progress(got, rf.size) }
                 if (isLyrics(rf.path) && rf.mtime != 0L) dest.setLastModified(rf.mtime * 1000)
+                hashes[dest.canonicalPath] = LocalHash(dest.length(), dest.lastModified(), sha)
+                if (i % 25 == 24) saveHashes(hashes)
                 scan += dest.absolutePath
                 result.downloaded++
+                if (why == DAMAGED) repaired += rf.path
+                if (why == NEW && isSong(rf.path)) new++
             } catch (e: SyncException) {
                 result.failed++
                 log.line("Couldn't download ${rf.path}: ${e.message}", Level.ERROR)
+                if (why == DAMAGED) damaged += rf.path
+                if (why == NEW && isSong(rf.path)) missing += rf.path
             }
         }
         for (f in extras) {
@@ -296,6 +360,12 @@ class SyncEngine(private val context: Context, private val log: SyncLog, private
             musicDir.walkBottomUp().filter { it.isDirectory && it != musicDir && it.list()?.isEmpty() == true }
                 .forEach { it.delete() }
         }
+        saveHashes(hashes)
+        val songs = files.count { isSong(it.path) }
+        val report = CheckReport(full, songs, (songs - damaged.size - missing.size).coerceAtLeast(0), new, checked,
+            repaired, damaged, missing)
+        runCatching { client.sendReport(report) }
+            .onFailure { log.line("Couldn't send the check report to the PC: ${it.message}", Level.WARN) }
         // Leftovers of interrupted downloads
         musicDir.walkTopDown().filter { it.isFile && it.name.startsWith(".") && it.name.endsWith(".part") }
             .forEach { it.delete() }
@@ -312,6 +382,9 @@ class SyncEngine(private val context: Context, private val log: SyncLog, private
 
     companion object {
         const val USB_HOST = "127.0.0.1"
+        private const val NEW = 0
+        private const val CHANGED = 1
+        private const val DAMAGED = 2
 
         fun storedFailures(context: Context): List<Failed> = runCatching {
             Json { ignoreUnknownKeys = true }.decodeFromString<PendingStore>(

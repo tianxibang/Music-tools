@@ -120,8 +120,12 @@ class FollowerPanel(Page):
         main.add(self.auto)
         self.sync_btn = self.lock(button("Sync now", "primary", "refresh"))
         self.sync_btn.clicked.connect(lambda: self.sync(manual=True))
+        self.check_btn = self.lock(button("Check every file", icon="health",
+                                          tip="Sync, and check every copy here against the main PC's checksums "
+                                              "first: damaged files are downloaded again"))
+        self.check_btn.clicked.connect(lambda: self.sync(manual=True, full=True))
         self.last = label("", "muted")
-        main.add(hbox(self.sync_btn, 12, self.last, None))
+        main.add(hbox(self.sync_btn, self.check_btn, 12, self.last, None))
         self.add(main)
 
         out = Card("Send to the main PC", "New music and tag edits from this computer. The main PC files them and "
@@ -197,6 +201,7 @@ class FollowerPanel(Page):
         self.pair_btn.setVisible(not m)
         self.unpair_btn.setVisible(bool(m))
         self.sync_btn.setEnabled(bool(m) and not self.jobs.busy)
+        self.check_btn.setEnabled(bool(m) and not self.jobs.busy)
         get = SETTINGS["follow_get"]
         parts = [f"FLAC into {SETTINGS['library']}"] * (get in ("flac", "both")) + \
                 [f"Opus into {SETTINGS['opus']}"] * (get in ("opus", "both"))
@@ -307,15 +312,16 @@ class FollowerPanel(Page):
                 and not self.jobs.busy:
             self.sync(manual=False)
 
-    def sync(self, manual):
+    def sync(self, manual, full=False):
         def job(ctx):
-            return self.follower.sync(ctx)
+            return self.follower.sync(ctx, full=full)
 
         def done(_):
             self.store.reload()
             self.refresh()
 
-        self.jobs.start("Syncing with the main PC" if manual else "Automatic sync", job, log=self.log, on_done=done)
+        self.jobs.start("Checking every file" if full else "Syncing with the main PC" if manual else "Automatic sync",
+                        job, log=self.log, on_done=done)
 
     def send(self):
         chosen = self._items(checked=True)

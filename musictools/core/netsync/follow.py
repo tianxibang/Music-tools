@@ -18,6 +18,7 @@ from pathlib import Path
 from ..tags import FIELD_LABELS
 from ..util import AUDIO_EXTS, human_size as _size, remove_empty_dirs, trash as util_trash
 from .client import Client, SyncError
+from .library import sha256_file
 from .security import Identity, state_dir
 
 ROOTS = {"flac": ["library"], "opus": ["opus"], "both": ["library", "opus"]}
@@ -127,9 +128,12 @@ class Follower:
                 if "lyrics" in e["changes"]}
         return out
 
-    def plan(self, ctx, client):
-        """What a sync would change: {root: (downloads [(file info, dest, why)], removals [Path])}."""
+    def plan(self, ctx, client, full=False):
+        """What a sync would change: {root: (downloads [(file info, dest, why)], removals [Path])}.
+        full: hash every copy here again instead of trusting the checksums remembered from earlier syncs.
+        Also fills self.check: how many songs there should be, and how many copies were hashed."""
         out = {}
+        self.check = {"songs": 0, "checked": 0}
         guarded = self.protected()
         for root in ROOTS[self.settings["follow_get"]]:
             files = client.manifest(root)
@@ -141,19 +145,39 @@ class Follower:
             synced = self.state["synced"][root]
             remote = {f["path"]: f for f in files}
             downloads = []
-            for f in files:
+            checked = 0
+            # FLAC and Opus copies of the same songs: count the songs once
+            self.check["songs"] = max(self.check["songs"],
+                                      sum(Path(f["path"]).suffix.lower() in AUDIO_EXTS for f in files))
+            for i, f in enumerate(files, 1):
                 if (root, f["path"]) in guarded:
                     continue
                 dest = local / f["path"]
                 why = "new"
                 if dest.exists():
                     st = dest.stat()
+                    damaged = False
                     if st.st_size == f["size"] and (int(st.st_mtime) == f["mtime"] or f["path"] not in synced):
                         # Same size and the main PC's time, or a copy that was here already (e.g. from a
-                        # USB stick): no need to download it again
-                        synced[f["path"]] = [f["size"], f["mtime"]]
-                        continue
-                    if f["path"] not in synced:
+                        # USB stick): no need to download it again, unless its checksum says otherwise
+                        rec = synced.get(f["path"]) or []
+                        sha = rec[2] if len(rec) > 2 and rec[:2] == [f["size"], f["mtime"]] and not full else ""
+                        if f.get("sha256") and not sha:
+                            if not checked:
+                                ctx.log("Checking the copies here against the main PC's checksums (only the first "
+                                        "time, or after a file changed)…")
+                            checked += 1
+                            ctx.check()
+                            ctx.progress(i, len(files), f"Checking {dest.name}")
+                            sha = sha256_file(dest, ctx.check)
+                            self.check["checked"] += 1
+                        if not f.get("sha256") or sha == f["sha256"]:
+                            synced[f["path"]] = [f["size"], f["mtime"], sha] if sha else [f["size"], f["mtime"]]
+                            continue
+                        damaged = True
+                    if damaged:
+                        why = "the copy here is damaged (its checksum doesn't match the main PC's)"
+                    elif f["path"] not in synced:
                         why = f"the copy here differs ({_size(st.st_size)} here, {_size(f['size'])} there)"
                     elif st.st_size != f["size"]:
                         why = f"changed on the main PC ({_size(st.st_size)} → {_size(f['size'])})"
@@ -169,17 +193,23 @@ class Follower:
                     f"({new} new, {len(downloads) - new} changed), {len(removals)} to remove.")
         return out
 
-    def sync(self, ctx, send=None):
-        """Optionally send the outbox first, then mirror. Returns a summary dict."""
+    def sync(self, ctx, send=None, full=False):
+        """Optionally send the outbox first, then mirror. Returns a summary dict.
+        full: check every copy here against the main PC's checksums (also when the main PC asked for it).
+        Afterwards the main PC gets a report of what's missing or damaged here."""
         client = self.client()
         ctx.log(f"Connected to {self.main['name']}.", "ok")
+        if not full and client.check_requested():
+            full = True
+            ctx.log(f"{self.main['name']} asked for every file to be checked.")
         sent = {}
         if send is None:
             send = self.settings["follow_send_auto"]
         if send:
             sent = self.send(ctx, client)
-        plans = self.plan(ctx, client)
+        plans = self.plan(ctx, client, full)
         got = removed = 0
+        found = {"new": 0, "repaired": [], "damaged": [], "missing": []}
         for root, (downloads, removals) in plans.items():
             synced = self.state["synced"][root]
             if len(removals) > self.settings["follow_big_delete"] and len(removals) > len(synced) / 10:
@@ -191,12 +221,18 @@ class Follower:
                 ctx.check()
                 ctx.progress(i, len(downloads), f"Downloading {i} / {len(downloads)}: {Path(f['path']).name}")
                 ctx.log(f"  ↓ {f['path']} ({why})")
+                damaged, new = why.startswith("the copy here is damaged"), why == "new"
                 try:
-                    client.download(f["path"], dest, f["size"], f["mtime"], root=root)
-                    synced[f["path"]] = [f["size"], f["mtime"]]
+                    sha = client.download(f["path"], dest, f["size"], f["mtime"], root=root, sha256=f.get("sha256"))
+                    synced[f["path"]] = [f["size"], f["mtime"], sha]
                     got += 1
+                    if damaged:
+                        found["repaired"].append(f["path"])
+                    found["new"] += new
                 except (OSError, SyncError) as e:
                     ctx.log(f"  couldn't download {f['path']}: {e}", "error")
+                    if damaged or new:
+                        found["damaged" if damaged else "missing"].append(f["path"])
                 if i % 25 == 0:
                     self.save()
             for p in removals:
@@ -210,6 +246,12 @@ class Follower:
                 remove_empty_dirs(self._local(root))
         self.state["last"] = {"time": time.time(), "got": got, "removed": removed, **sent}
         self.save()
+        bad = len(found["damaged"]) + len(found["missing"])
+        report = {**found, **self.check, "full": full, "ok": max(0, self.check["songs"] - bad)}
+        try:
+            client.send_report(report)
+        except (OSError, SyncError) as e:
+            ctx.log(f"Couldn't send the check report to the main PC: {e}", "warn")
         ctx.log(f"Sync finished: {got} downloaded, {removed} removed"
                 + (f", {sent.get('sent', 0)} sent" if sent else "") + ".", "ok")
         return self.state["last"]

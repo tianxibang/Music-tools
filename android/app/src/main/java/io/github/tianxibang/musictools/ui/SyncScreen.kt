@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -97,6 +98,13 @@ fun SyncScreen() {
                         Spacer(Modifier.width(8.dp))
                         Text("Sync now")
                     }
+                    OutlinedButton(onClick = { SyncWorker.syncNow(context, full = true) }, Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.VerifiedUser, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Check all files")
+                    }
+                    Hint("Syncs, and first compares every song on the phone with the PC's: damaged or missing " +
+                        "ones are downloaded again. The PC shows the result on its Sync page.")
                 }
             }
         }

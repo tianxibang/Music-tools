@@ -82,8 +82,9 @@ data class PairRequest(
 @Serializable
 data class PairResponse(val token: String, val proof: String, val id: String = "", val name: String = "")
 
+/** A file the PC offers. [sha256] is empty until the PC has hashed it (or on PCs older than 4.3). */
 @Serializable
-data class RemoteFile(val path: String, val size: Long, val mtime: Long = 0)
+data class RemoteFile(val path: String, val size: Long, val mtime: Long = 0, val sha256: String = "")
 
 @Serializable
 data class Manifest(val files: List<RemoteFile>, val generated: Long = 0)
@@ -133,11 +134,31 @@ data class Track(
 
 @Serializable
 data class LibrarySummary(
+    /** Every song in the library, lossless or not (0 from PCs older than 4.3: use [flacCount] then). */
+    @SerialName("song_count") val songCount: Int = 0,
+    @SerialName("library_bytes") val libraryBytes: Long = 0,
     @SerialName("flac_count") val flacCount: Int = 0,
     @SerialName("flac_bytes") val flacBytes: Long = 0,
     @SerialName("opus_count") val opusCount: Int = 0,
     @SerialName("opus_bytes") val opusBytes: Long = 0,
     val pending: Int = 0,
+)
+
+/** Whether the PC asked this phone to check every file at this sync. */
+@Serializable
+data class CheckRequest(val full: Boolean = false)
+
+/** What the phone found when it compared its music with the PC's, sent to the PC after each sync. */
+@Serializable
+data class CheckReport(
+    val full: Boolean,
+    val songs: Int,
+    val ok: Int,
+    val new: Int,
+    val checked: Int,
+    val repaired: List<String>,
+    val damaged: List<String>,
+    val missing: List<String>,
 )
 
 @Serializable

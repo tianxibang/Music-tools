@@ -1,5 +1,6 @@
 """Follower mode: a second computer mirroring the main PC, and sending new music and tag edits back."""
 
+import os
 import shutil
 import subprocess
 import time
@@ -10,6 +11,7 @@ import pytest
 from musictools.core import convert, tags
 from musictools.core.jobs import Context
 from musictools.core.netsync.follow import Follower
+from musictools.core.netsync.library import describe_report
 from musictools.core.netsync.server import SyncServer
 from musictools.core.util import DEFAULTS, Settings
 
@@ -90,6 +92,50 @@ def test_existing_copies_are_adopted(pcs):
     shutil.copytree(main.library, laptop.library)  # e.g. copied over with a USB stick before
     laptop.update(follow_get="flac")
     assert f.sync(Context())["got"] == 0
+
+
+def test_damaged_copies_are_downloaded_again(pcs):
+    main, laptop, f, server = pcs
+    laptop.update(follow_get="opus")
+    assert f.sync(Context())["got"] == 3
+    song = laptop.opus / "Band-Two.opus"
+    st = song.stat()
+    data = bytearray(song.read_bytes())
+    data[len(data) // 2] ^= 0xFF                      # a flipped byte: same size, same time
+    song.write_bytes(bytes(data))
+    os.utime(song, ns=(st.st_atime_ns, st.st_mtime_ns))
+    rec = f.state["synced"]["opus"]
+    rec["Band-Two.opus"] = rec["Band-Two.opus"][:2]   # as older versions recorded it: no checksum
+    server.hashes.worker.join(10)
+    res = f.sync(Context())
+    assert res["got"] == 1 and song.read_bytes() == (main.opus / "Band-Two.opus").read_bytes()
+    [report] = server.reports.reports.values()        # the main PC knows what was found
+    assert (report["songs"], report["ok"], report["repaired"], report["checked"]) == (3, 3, ["Band-Two.opus"], 1)
+    assert describe_report(report) == "All 3 songs OK, 1 repaired"
+    assert f.sync(Context())["got"] == 0              # checked once; the checksum is remembered
+    assert next(iter(server.reports.reports.values()))["checked"] == 0
+
+    # "Check now" on the main PC: the next sync hashes every copy again, and that clears the request
+    device = next(iter(server.reports.reports))
+    server.reports.request(device)
+    f.sync(Context())
+    report = server.reports.get(device)
+    assert report["full"] and report["checked"] == 3 and not server.reports.wants_full(device)
+    assert describe_report(report) == "All 3 songs OK · every file checked"
+
+    # A song that can't be downloaded is reported as missing
+    (laptop.opus / "Band-One.opus").unlink()
+    real = f.client
+
+    def broken_client():
+        c = real()
+        c.download = lambda *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+        return c
+    f.client = broken_client
+    f.sync(Context())
+    report = server.reports.get(device)
+    assert report["missing"] == ["Band-One.opus"] and report["ok"] == 2
+    assert describe_report(report) == "1 missing"
 
 
 def test_big_removals_ask_first(pcs):

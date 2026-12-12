@@ -31,8 +31,8 @@ class DashboardPage(Page):
         grid = QGridLayout()
         grid.setSpacing(14)
         self.stats = {
-            "flac": StatCard("music", "FLAC tracks"),
-            "lib_size": StatCard("disk", "Lossless library"),
+            "songs": StatCard("music", "Songs"),
+            "lib_size": StatCard("disk", "Library size"),
             "opus_size": StatCard("phone", "Opus export"),
             "pending": StatCard("convert", "Waiting to convert"),
             "orphans": StatCard("alert", "Orphaned Opus files"),
@@ -128,7 +128,7 @@ class DashboardPage(Page):
         lib, opus = SETTINGS.library, SETTINGS.opus
 
         def work():
-            st = convert.status(lib, opus) if lib.is_dir() else {"flac": 0, "pending": [], "orphans": []}
+            st = convert.status(lib, opus) if lib.is_dir() else {"songs": 0, "pending": [], "orphans": []}
             return {**st, "lib_size": _folder_size(lib), "opus_size": _folder_size(opus),
                     "playlists": len(playlists.list_playlists(lib))}
 
@@ -137,7 +137,7 @@ class DashboardPage(Page):
     def _show_stats(self, st):
         if isinstance(st, Exception):
             return
-        self.stats["flac"].set(f"{st['flac']:,}")
+        self.stats["songs"].set(f"{st['songs']:,}")
         self.stats["lib_size"].set(human_size(st["lib_size"]))
         self.stats["opus_size"].set(human_size(st["opus_size"]))
         self.stats["pending"].set(len(st["pending"]))
@@ -187,6 +187,9 @@ class DashboardPage(Page):
             state, name = ("ok" if d.last_seen else "off"), d.name
             info = f"Last synced {_ago(d.last_seen)}" + ("" if len(devices) == 1 else
                                                          f" · {len(devices)} devices paired")
+            if report := server.reports.get(d.id):
+                from ...core.netsync.library import describe_report
+                info += f"\n{describe_report(report)}"
         self.last_sync.setText("Syncs by itself through the Music Tools app")
         self._set_phone(state, name, info)
 

@@ -34,9 +34,10 @@ def safe_join(root, rel):
     return path if path.is_relative_to(root) and path != root else None
 
 
-def manifest(root):
+def manifest(root, hashes=None):
     """Every file under root (the Opus export, or the library for computers that mirror it) with size and
-    mtime. Hidden files and folders and unfinished files are left out."""
+    mtime, plus its SHA-256 when hashes (a HashCache) already knows it. Hidden files and folders and
+    unfinished files are left out."""
     root = Path(root)
     files = []
     if root.is_dir():
@@ -44,8 +45,175 @@ def manifest(root):
             rel = p.relative_to(root)
             if p.is_file() and not p.name.endswith(".part") and not any(x.startswith(".") for x in rel.parts):
                 st = p.stat()
-                files.append({"path": p.relative_to(root).as_posix(), "size": st.st_size, "mtime": int(st.st_mtime)})
+                f = {"path": p.relative_to(root).as_posix(), "size": st.st_size, "mtime": int(st.st_mtime)}
+                if hashes is not None and (sha := hashes.known(p, st)):
+                    f["sha256"] = sha
+                files.append(f)
     return files
+
+
+def sha256_file(path, check=None):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+            if check:
+                check()
+    return h.hexdigest()
+
+
+class Reports:
+    """What each device found when it last checked its copy of the music against this PC, and which devices
+    were asked to check every file at their next sync. Kept in the state folder."""
+    LISTS = ("repaired", "damaged", "missing")
+    LIMIT = 100         # paths kept per list; the counts stay exact
+
+    def __init__(self):
+        self.path = state_dir() / "reports.json"
+        self.lock = threading.Lock()
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        self.reports = data.get("reports", {})
+        self.requested = set(data.get("requested", []))
+
+    def _save(self):
+        data = json.dumps({"reports": self.reports, "requested": sorted(self.requested)})
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(data, encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def request(self, device):
+        with self.lock:
+            self.requested.add(device)
+            self._save()
+
+    def wants_full(self, device):
+        with self.lock:
+            return device in self.requested
+
+    def add(self, device, report):
+        """Store a device's report (checked and trimmed: it comes from the network)."""
+        def num(k):
+            v = report.get(k, 0)
+            return v if isinstance(v, int) and v >= 0 else 0
+        clean = {k: num(k) for k in ("songs", "ok", "new", "checked")}
+        clean["full"] = bool(report.get("full"))
+        clean["time"] = time.time()
+        for k in self.LISTS:
+            v = report.get(k)
+            paths = [p for p in v if isinstance(p, str)][:self.LIMIT] if isinstance(v, list) else []
+            clean[k] = [p[:400] for p in paths]
+            clean[f"{k}_count"] = max(num(f"{k}_count"), len(paths))
+        with self.lock:
+            self.reports[device] = clean
+            if clean["full"]:
+                self.requested.discard(device)
+            self._save()
+        return clean
+
+    def get(self, device):
+        with self.lock:
+            return self.reports.get(device)
+
+    def forget(self, device):
+        with self.lock:
+            self.reports.pop(device, None)
+            self.requested.discard(device)
+            self._save()
+
+
+def describe_report(r):
+    """One line for a report: 'All 742 songs OK' or '3 missing, 1 damaged (2 repaired)'."""
+    if not r:
+        return "Not checked yet"
+    bad = [f"{r[k + '_count']} {k}" for k in ("missing", "damaged") if r.get(k + "_count")]
+    fixed = r.get("repaired_count", 0)
+    if bad:
+        text = ", ".join(bad) + (f" ({fixed} repaired)" if fixed else "")
+    else:
+        text = f"All {r.get('songs', 0):,} songs OK" + (f", {fixed} repaired" if fixed else "")
+    return text + (" · every file checked" if r.get("full") else "")
+
+
+class HashCache:
+    """SHA-256 of the files the server offers, so devices can check what they downloaded (and the copies they
+    already have). Hashing the whole library takes a while, so it's remembered by path, size and modification
+    time (in the state folder) and filled in the background; the manifest lists only the hashes known so far."""
+
+    def __init__(self, name="hashes.json"):
+        self.path = state_dir() / name
+        self.lock = threading.Lock()
+        self.dirty = False
+        self.worker = None
+        try:
+            self.data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.data = {}
+
+    @staticmethod
+    def _key(st):
+        return [st.st_size, st.st_mtime_ns]
+
+    def known(self, path, st=None):
+        st = st or Path(path).stat()
+        with self.lock:
+            e = self.data.get(str(path))
+        return e[2] if e and e[:2] == self._key(st) else ""
+
+    def get(self, path, check=None):
+        """The file's SHA-256, hashing it now if it isn't known (or changed since)."""
+        path = Path(path)
+        st = path.stat()
+        if sha := self.known(path, st):
+            return sha
+        sha = sha256_file(path, check)
+        if self._key(path.stat()) == self._key(st):     # not changed while we read it
+            with self.lock:
+                self.data[str(path)] = [*self._key(st), sha]
+                self.dirty = True
+        return sha
+
+    def save(self):
+        with self.lock:
+            if not self.dirty:
+                return
+            data = json.dumps(self.data, separators=(",", ":"))
+            self.dirty = False
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(data, encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def fill(self, roots, stop=None):
+        """Hash every file under roots that isn't known yet, in a background thread (one at a time)."""
+        if self.worker and self.worker.is_alive():
+            return
+        roots = [Path(r) for r in roots]
+
+        def work():
+            done = 0
+            for root in roots:
+                for f in manifest(root):
+                    if stop and stop.is_set():
+                        break
+                    try:
+                        if not self.known(root / f["path"]):
+                            self.get(root / f["path"])
+                            done += 1
+                    except OSError:
+                        continue
+                    if done and done % 50 == 0:
+                        self.save()
+            # forget files that are gone, so the cache doesn't grow forever
+            with self.lock:
+                for k in [k for k in self.data if not os.path.exists(k)]:
+                    del self.data[k]
+                    self.dirty = True
+            self.save()
+
+        self.worker = threading.Thread(target=work, daemon=True, name="hash-cache")
+        self.worker.start()
 
 
 def flac_md5(path):
