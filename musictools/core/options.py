@@ -98,7 +98,7 @@ OPTIONS = [
     Option("keep", "phone", "Keep extra files on the phone", "Don't delete songs from the phone that aren't in "
            "the export any more.", "bool"),
     Option("wifi_autoconnect", "phone", "Reconnect over Wi-Fi", "Connect to the last phone over Wi-Fi "
-           "debugging when the Phone page opens.", "bool"),
+           "debugging when the Sync page opens.", "bool"),
 
     # --- other computers
     Option("net_port", "follow", "Sync server port", "The port the phone app and other computers connect to. "

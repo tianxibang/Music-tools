@@ -128,8 +128,8 @@ class PairDialog(QDialog):
 
 class DevicesPage(Page):
     title = "Devices"
-    subtitle = "Let the Music Tools phone app sync with this PC over Wi-Fi: new FLACs from the phone are " \
-               "added to the library, and the Opus versions go back to the phone."
+    subtitle = "Let the Music Tools phone app and your other computers sync with this PC: new music they send " \
+               "is added to the library, and the Opus versions go back to them."
     icon = "wifi"
 
     def __init__(self, win, embedded=False):
@@ -140,9 +140,10 @@ class DevicesPage(Page):
         self.server = SyncServer(SETTINGS, log=lambda msg, level="info": self.bridge.logged.emit(msg, level),
                                  on_change=self.bridge.changed.emit)
 
-        card = Card("Sync with the phone app", "The app finds this PC on your Wi-Fi, or over a USB cable.",
+        card = Card("Sync server", "The phone app and your other computers find this PC on your Wi-Fi (the phone "
+                    "also over a USB cable).",
                     icon="wifi")
-        self.enabled = Toggle("Turn on sync with the phone app", SETTINGS["net_enabled"])
+        self.enabled = Toggle("Turn on the sync server", SETTINGS["net_enabled"])
         self.enabled.toggled.connect(self._toggle_server)
         self.status = label("", "muted", wrap=True)
         card.add(hbox(self.enabled, None))
@@ -159,7 +160,7 @@ class DevicesPage(Page):
         self.usb_status = label("", "hint")
         card.add(self.usb_status)
         if sys.platform.startswith("linux"):
-            card.add(label(f"Phone can't find the PC? Your firewall may block it: "
+            card.add(label(f"Devices can't find this PC? Your firewall may block it: "
                            f"sudo firewall-cmd --add-port={SETTINGS['net_port']}/tcp --add-service=mdns --permanent "
                            f"&& sudo firewall-cmd --reload", "hint", wrap=True))
         self.add(card)
@@ -176,11 +177,11 @@ class DevicesPage(Page):
         self.add(devs)
 
         inbox = Card("Sent from your devices", "New music from your phone and other computers is filed into your "
-                     "library like an import and converted; the phone then swaps its FLAC for the Opus.", icon="down")
+                     "library like an import and converted; a phone then swaps its FLAC for the Opus.", icon="down")
         self.inbox_table = _table(["File", "Status", "In library as"], [280, 150])
         self.inbox_table.setMinimumHeight(150)
         inbox.add(self.inbox_table)
-        inbox.add(label("Files stay here until the phone has picked up the Opus version.", "hint"))
+        inbox.add(label("Files stay here until the device that sent them has picked them up again.", "hint"))
         self.add(inbox)
 
         self.log = LogPanel(self.jobs, 120)
@@ -223,6 +224,7 @@ class DevicesPage(Page):
             self.enabled.setChecked(False)
             self.enabled.blockSignals(False)
             SETTINGS["net_enabled"] = False
+            SETTINGS.save()
         self._refresh()
 
     def _toggle_usb(self, on):
@@ -301,7 +303,7 @@ class DevicesPage(Page):
             mode = "pairing required" if s.require_pairing else "open to the home network"
             self.status.setText(f"Running on {addrs} as “{s.identity.name}” ({mode}).")
         else:
-            self.status.setText("Off: the phone app can't connect.")
+            self.status.setText("Off: your devices can't connect.")
 
         devices = sorted(s.registry.devices.values(), key=lambda d: d.name.lower())
         self.dev_table.setRowCount(len(devices))

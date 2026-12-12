@@ -30,7 +30,10 @@ class Background(QObject):
             except Exception as e:
                 res = e
             if callback:
-                self._done.emit(callback, res)
+                try:
+                    self._done.emit(callback, res)
+                except RuntimeError:    # the page (or the whole window) closed while this ran
+                    pass
         threading.Thread(target=worker, daemon=True).start()
 
 

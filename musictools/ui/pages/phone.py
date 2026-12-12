@@ -1,4 +1,4 @@
-from PySide6.QtWidgets import QButtonGroup, QMessageBox, QRadioButton, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QButtonGroup, QMessageBox, QRadioButton, QVBoxLayout, QWidget
 
 from ...core.util import SETTINGS
 from ..main_window import Page
@@ -59,12 +59,11 @@ class PhonePage(Page):
         self.group.idToggled.connect(self._mode_changed)
         box.addWidget(card)
 
-        self.app = DevicesPage(win, embedded=True)
+        # The phone part depends on the mode; the sync server (phone app and other computers) is always there
         self.adb = SyncPage(win, embedded=True)
-        self.stack = QStackedWidget()
-        self.stack.addWidget(self.app)
-        self.stack.addWidget(self.adb)
-        box.addWidget(self.stack, 1)
+        box.addWidget(self.adb)
+        self.app = DevicesPage(win, embedded=True)
+        box.addWidget(self.app, 1)
         self.add(self.main_box, 1)
         self.follower_panel = FollowerPanel(win)
         self.add(self.follower_panel, 1)
@@ -79,8 +78,10 @@ class PhonePage(Page):
                 p.refresh_phone()
 
     @property
-    def panel(self):
-        return self.follower_panel if SETTINGS["role"] == "follower" else self.stack.currentWidget()
+    def panels(self):
+        if SETTINGS["role"] == "follower":
+            return [self.follower_panel]
+        return [self.adb, self.app] if SETTINGS["phone_mode"] == "adb" else [self.app]
 
     def _role_changed(self, idx, checked):
         if not checked:
@@ -104,7 +105,7 @@ class PhonePage(Page):
         SETTINGS.save()
         self._show_role()
         self.win.apply_role()
-        self.panel.on_show()
+        self.on_show()
 
     def _show_role(self):
         follower = SETTINGS["role"] == "follower"
@@ -117,14 +118,15 @@ class PhonePage(Page):
         SETTINGS["phone_mode"] = MODES[idx][0]
         SETTINGS.save()
         self._show_mode()
-        self.panel.on_show()
+        self.on_show()
         self._update_dashboard()
 
     def _show_mode(self):
-        self.stack.setCurrentWidget(self.app if SETTINGS["phone_mode"] == "app" else self.adb)
+        self.adb.setVisible(SETTINGS["phone_mode"] == "adb")
 
     def on_show(self):
-        self.panel.on_show()
+        for panel in self.panels:
+            panel.on_show()
 
     def shutdown(self):
         self.app.shutdown()

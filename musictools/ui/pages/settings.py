@@ -28,8 +28,8 @@ INSTALL_HINTS = {
 }
 # Shown in a section, for things that are switched on a page because they start or stop something
 SECTION_NOTES = {
-    "phone": "Whether the phone syncs through the app or over USB / Wi-Fi debugging is chosen on the Phone page.",
-    "follow": "Turning the sync server on, pairing, and whether this computer follows another are on the Phone "
+    "phone": "Whether the phone syncs through the app or over USB / Wi-Fi debugging is chosen on the Sync page.",
+    "follow": "Turning the sync server on, pairing, and whether this computer follows another are on the Sync "
               "page.",
 }
 

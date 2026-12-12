@@ -18,13 +18,13 @@ GETS = [("flac", "The FLAC library (lossless)"), ("opus", "The Opus versions (sm
         ("both", "Both")]
 
 
-
 def _lyrics_change(old, new):
     from ...core.lyrics import KIND_LABELS, kind_of
     if not new.strip():
         return "Lyrics removed"
     kind = KIND_LABELS[kind_of(new)].lower()
     return f"Lyrics ({kind}) added" if not old.strip() else f"Lyrics edited ({kind})"
+
 
 class PairMainDialog(QDialog):
     """Find the main PC on the network (or type its address) and pair with the code it shows."""
@@ -145,8 +145,8 @@ class FollowerPanel(Page):
         self.mine_btn = self.lock(button("Keep mine", tip="For the selected conflicts: overwrite the main PC's "
                                                           "value with yours"))
         self.mine_btn.clicked.connect(self.keep_mine)
-        self.theirs_btn = button("Use the main PC's", tip="Drop the selected edits; the next sync brings back the "
-                                                          "main PC's version")
+        self.theirs_btn = self.lock(button("Use the main PC's", tip="Drop the selected edits; the next sync brings back the "
+                                                          "main PC's version"))
         self.theirs_btn.clicked.connect(self.use_theirs)
         refresh = button("", "ghost", "refresh", "Refresh the list")
         refresh.clicked.connect(self.refresh)

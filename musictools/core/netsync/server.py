@@ -477,7 +477,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _device_name(self, device):
         dev = self.sync.registry.devices.get(device)
-        return dev.name if dev else "a phone"
+        return dev.name if dev else "a device"
 
 
 def _item(item):

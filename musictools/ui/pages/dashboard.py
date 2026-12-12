@@ -23,7 +23,7 @@ def _folder_size(folder):
 
 class DashboardPage(Page):
     title = "Dashboard"
-    subtitle = "Your library at a glance, and one button to bring the phone up to date."
+    subtitle = "Your library at a glance, and one button to bring everything up to date."
     icon = "dashboard"
 
     def __init__(self, win):
@@ -43,14 +43,14 @@ class DashboardPage(Page):
         self.add(grid)
 
         # phone + watcher
-        self.phone = Card("Phone", icon="phone")
+        self.phone = Card("Devices", icon="phone")
         self.phone_dot = label("●", "dot")
         self.phone_name = label("Checking…")
         self.phone_info = label("", "muted")
         self.last_sync = label("", "muted")
         refresh = button("Refresh", "ghost", "refresh")
         refresh.clicked.connect(self.refresh_phone)
-        goto = button("Open Phone", icon="phone")
+        goto = button("Open Sync", icon="phone")
         goto.clicked.connect(self._open_sync)
         self.phone.head.addWidget(refresh)
         self.phone.add(hbox(self.phone_dot, self.phone_name, None, spacing=8))
@@ -146,6 +146,9 @@ class DashboardPage(Page):
 
     def refresh_phone(self):
         self.phone_name.setText("Checking…")
+        app = SETTINGS["phone_mode"] == "app"     # the phone app syncs by itself: nothing to start from here
+        self.watch_sync.setEnabled(not app)
+        self.watch_sync.setToolTip("The phone app picks up new Opus files by itself." if app else "")
         if SETTINGS["role"] == "follower":
             main = self.win.follower.main
             last = (self.win.follower.state.get("last") or {}).get("time")
@@ -162,7 +165,8 @@ class DashboardPage(Page):
             devs = [d for d in sync.devices() if d.ready]
             if not devs:
                 return []
-            return [(devs[0], sync.storage(devs[0].serial))]
+            dev = next((d for d in devs if d.serial == SETTINGS["serial"]), devs[0])  # the one picked on Sync
+            return [(dev, sync.storage(dev.serial))]
 
         self.bg.run(work, self._show_phone)
 
@@ -172,16 +176,17 @@ class DashboardPage(Page):
         # The dashboard is built before the Phone page; it updates us once the server is up
         page = next((p for p in getattr(self.win, "pages", []) if isinstance(p, PhonePage)), None)
         server = page.app.server if page else None
-        phones = sorted(server.registry.devices.values(), key=lambda d: -d.last_seen) if server else []
+        devices = sorted(server.registry.devices.values(), key=lambda d: -d.last_seen) if server else []
         if server is None or not server.running:
-            state, name = "warn", "Phone sync is off"
-            info = "Turn it on in Phone → Sync with the phone app."
-        elif not phones:
-            state, name, info = "off", "No phone paired yet", "Pair the Music Tools app in Phone."
+            state, name = "warn", "The sync server is off"
+            info = "Turn it on from the Sync page."
+        elif not devices:
+            state, name, info = "off", "Nothing paired yet", "Pair your phone or another computer on the Sync page."
         else:
-            d = phones[0]
+            d = devices[0]
             state, name = ("ok" if d.last_seen else "off"), d.name
-            info = f"Last synced {_ago(d.last_seen)}" + ("" if len(phones) == 1 else f" · {len(phones)} phones paired")
+            info = f"Last synced {_ago(d.last_seen)}" + ("" if len(devices) == 1 else
+                                                         f" · {len(devices)} devices paired")
         self.last_sync.setText("Syncs by itself through the Music Tools app")
         self._set_phone(state, name, info)
 
