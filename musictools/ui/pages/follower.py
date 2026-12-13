@@ -126,6 +126,8 @@ class FollowerPanel(Page):
         self.check_btn.clicked.connect(lambda: self.sync(manual=True, full=True))
         self.last = label("", "muted")
         main.add(hbox(self.sync_btn, self.check_btn, 12, self.last, None))
+        self.check_label = label("", "muted", wrap=True)
+        main.add(self.check_label)
         self.add(main)
 
         out = Card("Send to the main PC", "New music and tag edits from this computer. The main PC files them and "
@@ -207,8 +209,16 @@ class FollowerPanel(Page):
                 [f"Opus into {SETTINGS['opus']}"] * (get in ("opus", "both"))
         self.where.setText(" · ".join(parts) + "  (change the folders in Settings)")
         last = self.follower.state.get("last") or {}
-        self.last.setText(f"Last sync {_ago(last['time'])}: {last.get('got', 0)} downloaded, "
+        self.last.setText(f"Last sync {_ago(last['time'])}: {last.get('got', 0)} updated, "
                           f"{last.get('removed', 0)} removed" if last.get("time") else "Not synced yet")
+        check = self.follower.state.get("check")
+        if check:
+            from ...core.netsync.library import describe_report
+            bad = check.get("missing_count") or check.get("damaged_count")
+            self.check_label.setText(f"Music here, checked {_ago(check['time'])}: {describe_report(check)}"
+                                     + (" (tried again at the next sync)" if bad else ""))
+            self.check_label.setStyleSheet(f"color: {theme.ERR if bad else theme.OK};")
+        self.check_label.setVisible(bool(check))
         self._fill_outbox()
 
     def _fill_outbox(self):

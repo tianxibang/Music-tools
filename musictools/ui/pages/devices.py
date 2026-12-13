@@ -168,6 +168,9 @@ class DevicesPage(Page):
         self.add(card)
 
         devs = Card("Paired devices", "Phones and computers that sync with this PC.", icon="phone")
+        self.dev_warn = label("", wrap=True)
+        self.dev_warn.setStyleSheet(f"color: {theme.WARN};")
+        devs.add(self.dev_warn)
         self.dev_table = _table(["Device", "Type", "Last seen", "Address", "Last check"], [220, 70, 110, 130])
         self.dev_table.setMinimumHeight(150)
         devs.add(self.dev_table)
@@ -392,6 +395,9 @@ class DevicesPage(Page):
             self.status.setText("Off: your devices can't connect.")
 
         self._show_damage()
+        warnings = s.warnings()
+        self.dev_warn.setText("\n".join(f"⚠ {text}" for _, text in warnings))
+        self.dev_warn.setVisible(bool(warnings))
         devices = sorted(s.registry.devices.values(), key=lambda d: d.name.lower())
         self.dev_table.setRowCount(len(devices))
         for r, d in enumerate(devices):

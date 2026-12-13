@@ -362,3 +362,17 @@ def test_pipeline_waits_for_desktop_jobs(env):
             c.request("POST", "pipeline", {"steps": ["playlists"]})
         assert e.value.status == 409
         assert c.request("GET", "pipeline")["busy"]
+
+
+def test_main_pc_warns_about_its_devices(env):
+    server, _ = env
+    c = paired(server)
+    dev = server.registry.devices[c.device_id]
+    assert server.warnings() == []
+    c.send_report({"songs": 10, "ok": 9, "missing": ["A/x.opus"]})
+    assert server.warnings() == [(c.device_id, "Test phone: 1 missing")]
+    c.send_report({"songs": 10, "ok": 10})
+    dev.last_seen = time.time() - 9 * 86400
+    assert server.warnings() == [(c.device_id, "Test phone hasn't synced for 9 days")]
+    server.settings["device_stale_days"] = 0
+    assert server.warnings() == []

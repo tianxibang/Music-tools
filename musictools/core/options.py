@@ -113,6 +113,9 @@ OPTIONS = [
            "made on a follower to the main PC without asking.", "bool"),
     Option("follow_new_music", "follow", "Follower: new music folder", "Where a follower puts songs to send to "
            "the main PC.", "folder"),
+    Option("device_stale_days", "follow", "Warn when a device hasn't synced for",
+           "The main PC warns (on the Sync page and the Dashboard) when a paired phone or computer hasn't synced "
+           "for this many days. 0 turns the warning off.", "int", min=0, max=365, unit="days"),
     Option("follow_big_delete", "follow", "Follower: ask before removing more than",
            "A sync that would remove more files than this (and over 10 % of them) asks first.", "int",
            min=1, max=100000, unit="files"),

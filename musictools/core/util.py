@@ -67,6 +67,7 @@ DEFAULTS = {
     "follow_interval": 30,           # minutes
     "follow_send_auto": False,
     "follow_new_music": str(MUSIC / "New music"),
+    "device_stale_days": 7,          # warn on the main PC when a paired device hasn't synced for this long (0: never)
     "follow_big_delete": 50,         # more removals than this (and over 10 % of the files) need a confirmation
     "lossy_folder": "Lossy",         # library subfolder for MP3/AAC imports
     "playlists_folder": "Playlists",

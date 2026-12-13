@@ -187,7 +187,10 @@ class DashboardPage(Page):
             state, name = ("ok" if d.last_seen else "off"), d.name
             info = f"Last synced {_ago(d.last_seen)}" + ("" if len(devices) == 1 else
                                                          f" · {len(devices)} devices paired")
-            if report := server.reports.get(d.id):
+            if warnings := server.warnings():       # a problem on any device beats "all fine" on the last one
+                state = "warn"
+                info += "\n" + "\n".join(f"⚠ {text}" for _, text in warnings[:3])
+            elif report := server.reports.get(d.id):
                 from ...core.netsync.library import describe_report
                 info += f"\n{describe_report(report)}"
         self.last_sync.setText("Syncs by itself through the Music Tools app")

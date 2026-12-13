@@ -326,6 +326,9 @@ class Follower:
         self.save()
         bad = len(found["damaged"]) + len(found["missing"])
         report = {**found, **self.check, "full": full, "ok": max(0, self.check["songs"] - bad)}
+        self.state["check"] = {**report, "time": time.time(),
+                               **{f"{k}_count": len(found[k]) for k in ("repaired", "damaged", "missing")}}
+        self.save()
         try:
             client.send_report(report)
         except (OSError, SyncError) as e:

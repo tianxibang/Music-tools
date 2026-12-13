@@ -137,6 +137,20 @@ class SyncServer:
         self.stopping = threading.Event()
         self.reports = Reports()
 
+    def warnings(self):
+        """What the main PC should point out about its devices: problems a device reported but couldn't fix,
+        and devices that haven't synced for a while (the device_stale_days setting). [(device id, text)]"""
+        from .library import describe_report
+        out = []
+        days = self.settings.get("device_stale_days", 7)
+        for d in sorted(self.registry.devices.values(), key=lambda d: d.name.lower()):
+            r = self.reports.get(d.id)
+            if r and (r.get("missing_count") or r.get("damaged_count")):
+                out.append((d.id, f"{d.name}: {describe_report(r)}"))
+            if days and d.last_seen and time.time() - d.last_seen > days * 86400:
+                out.append((d.id, f"{d.name} hasn't synced for {int((time.time() - d.last_seen) // 86400)} days"))
+        return out
+
     def restore_list(self):
         """Files damaged on this PC, as devices know them: [{root, path, sha256}]."""
         if not self.hashes:
