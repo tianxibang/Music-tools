@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .. import convert, tags
+from ..health import corruption
 from ..jobs import Context
 from ..util import AUDIO_EXTS, converts_to_opus, export_path_for, safe_filename, trash as util_trash
 from . import audiofile
@@ -227,7 +228,7 @@ class HashCache:
                 self.dirty = True
             return "ok"
         same_time = e[:2] == self._key(st)
-        if same_time and audio and audio != e[3] and (err := decode_error(path)):
+        if same_time and audio and audio != e[3] and (err := corruption(path)):
             with self.lock:
                 self.damaged[k] = {"sha256": e[2], "size": e[0], "mtime_ns": e[1], "found": time.time(),
                                            "error": err}
@@ -353,20 +354,6 @@ class HashCache:
 
         self.worker = threading.Thread(target=work, daemon=True, name="hash-cache")
         self.worker.start()
-
-
-def decode_error(path):
-    """The first error ffmpeg reports while decoding a file with all its checksums checked, or "" when it
-    plays cleanly (or there's no ffmpeg to ask)."""
-    import subprocess
-    from ..util import NO_WINDOW, find_tool
-    ffmpeg = find_tool("ffmpeg")
-    if not ffmpeg:
-        return ""
-    p = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-err_detect", "crccheck+bitstream", "-i", str(path),
-                        "-map", "0:a", "-f", "null", "-"], capture_output=True, creationflags=NO_WINDOW)
-    err = p.stderr.decode("utf-8", "replace").strip()
-    return err.splitlines()[0] if err else ("" if p.returncode == 0 else f"ffmpeg exited with {p.returncode}")
 
 
 def flac_md5(path):

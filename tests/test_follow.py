@@ -283,3 +283,18 @@ def test_spot_checks_find_damage_on_the_follower(pcs):
     assert res["got"] == 1
     assert (laptop.library / "Band-One.flac").read_bytes() == (main.library / "Band-One.flac").read_bytes()
     assert server.reports.get(next(iter(server.reports.reports)))["repaired"] == ["Band-One.flac"]
+
+
+def test_copies_changed_here_that_still_play_are_not_called_damaged(pcs):
+    main, laptop, f, server = pcs
+    laptop.update(follow_get="flac")
+    f.sync(Context())
+    song = laptop.library / "Band-Three.flac"
+    st = song.stat()
+    tags.write_tags(song, {"genre": "Jazz"})          # edited here by another tagger that keeps the time
+    os.utime(song, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert song.stat().st_size == st.st_size
+    res = f.sync(Context())
+    assert res["got"] == 1                            # the main PC's version comes back...
+    report = server.reports.get(next(iter(server.reports.reports)))
+    assert report["repaired"] == [] and report["damaged"] == []      # ...but it wasn't damage

@@ -350,6 +350,9 @@ class SyncEngine(
                 if (mine != null && rf.audio.isNotEmpty() && mine.audio.equals(rf.audio, ignoreCase = true)) {
                     tagOnly += rf.path
                     Triple(rf, dest, CHANGED)
+                } else if (AudioFile.oggIntact(dest) == true) {
+                    log.line("${rf.path} was changed on the phone; downloading the PC's version")
+                    Triple(rf, dest, CHANGED)
                 } else {
                     log.line("${rf.path} on the phone is damaged; downloading it again", Level.WARN)
                     Triple(rf, dest, DAMAGED)
@@ -439,8 +442,13 @@ class SyncEngine(
             }
             val (sha, audio) = runCatching { AudioFile.hashes(f) }.getOrNull() ?: ("" to "")
             if (sha.isEmpty() || f.length() != known.size || !sha.equals(known.sha256, ignoreCase = true)) {
-                damaged += rel
-                log.line("$rel is damaged (or was changed on the phone)", Level.WARN)
+                // Damaged, or changed by another app? An Opus file can tell: its pages carry checksums
+                if (AudioFile.oggIntact(f) == true) {
+                    log.line("$rel was changed on the phone; the PC's version comes back at the next sync")
+                } else {
+                    damaged += rel
+                    log.line("$rel is damaged", Level.WARN)
+                }
             }
             hashes[path] = LocalHash(f.length(), f.lastModified(), sha, audio, System.currentTimeMillis())
             if (i % 50 == 49) saveHashes(hashes)

@@ -205,7 +205,18 @@ class HealthPage(Page):
     def _done(self, result):
         if result:
             self.tracks, issues = result
-            self._show(issues)
+            self._show(issues + self._damaged_here([i.path for i in issues if i.kind == "Corrupt"]))
+
+    def _damaged_here(self, known):
+        """Files the sync server found damaged on this PC (its spot-checks), as Corrupt issues."""
+        from .phone import PhonePage
+        page = next((p for p in self.win.pages if isinstance(p, PhonePage)), None)
+        hashes = page.app.server.hashes if page else None
+        if not hashes:
+            return []
+        return [health.Issue(Path(p), "Corrupt", f"Damaged on the disk ({d.get('error', '')}): a device with a good "
+                                                 f"copy sends it back at its next sync")
+                for p, d in dict(hashes.damaged).items() if Path(p) not in known]
 
     def _show(self, issues):
         self.issues = issues

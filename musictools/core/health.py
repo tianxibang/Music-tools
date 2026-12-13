@@ -245,11 +245,22 @@ def opus_checks(ctx, tracks, library=None, opus=None, jobs=4):
 
 
 def decode_check(ctx, path, ffmpeg):
-    code, _, err = ctx.popen([ffmpeg, "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a", "-f", "null", "-"])
+    """Play the file through with every checksum it carries checked (FLAC frames, Ogg pages): the first
+    error, or None when it's intact. The one test for corruption: the Health check, and sync before it calls
+    a file damaged."""
+    code, _, err = ctx.popen([ffmpeg, "-nostdin", "-v", "error", "-err_detect", "crccheck+bitstream", "-i",
+                              str(path), "-map", "0:a", "-f", "null", "-"])
     err = err.strip()
     if code != 0 or err:
         return err.splitlines()[0] if err else f"ffmpeg exited with {code}"
     return None
+
+
+def corruption(path):
+    """decode_check outside a job: the error, or "" when the file is intact (or there's no ffmpeg to ask)."""
+    from .jobs import Context
+    ffmpeg = find_tool("ffmpeg")
+    return (decode_check(Context(), path, ffmpeg) or "") if ffmpeg else ""
 
 
 def spectrum_cutoff(ctx, path, ffmpeg, duration):

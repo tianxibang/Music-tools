@@ -15,6 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
+from ..health import corruption
 from ..tags import FIELD_LABELS
 from ..util import AUDIO_EXTS, human_size as _size, remove_empty_dirs, trash as util_trash
 from . import audiofile
@@ -191,7 +192,10 @@ class Follower:
                         synced[f["path"]] = [f["size"], f["mtime"], sha, audio, time.time() if sha else 0]
                         continue
                     if rec[:2] == (f["size"], f["mtime"]) and rec[2] in ("", f["sha256"]):    # unchanged there
-                        why = "the copy here is damaged (its checksum doesn't match the main PC's)"
+                        # Changed here without a new date: damaged, if the Health check's test says so
+                        err = corruption(dest)
+                        why = (f"the copy here is damaged ({err})" if err else
+                               "the copy here was changed (it still plays fine)")
                     else:
                         why = "the copy here differs from the main PC's"
                 elif not rec[0]:

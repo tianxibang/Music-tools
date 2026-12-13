@@ -150,6 +150,26 @@ object AudioFile {
         i.read(b) == 4 && String(b, Charsets.ISO_8859_1) == "OggS"
     }
 
+    /**
+     * Whether an Ogg file is intact: every page's own checksum is right. The phone's version of the Health
+     * check's corruption test (Opus copies are Ogg). Null for other formats, which can't be tested here.
+     */
+    fun oggIntact(f: File): Boolean? {
+        if (!isOgg(f)) return null
+        val data = f.readBytes()
+        val pages = runCatching { oggPages(data, 0) }.getOrNull() ?: return false
+        var end = 0
+        for (r in pages) {
+            val page = data.copyOfRange(r.first, r.last + 1)
+            val crc = ((page[22].toInt() and 0xff) or ((page[23].toInt() and 0xff) shl 8) or
+                ((page[24].toInt() and 0xff) shl 16) or ((page[25].toInt() and 0xff) shl 24))
+            putIntLE(page, 22, 0)
+            if (oggCrc(page) != crc) return false
+            end = r.last + 1
+        }
+        return end == data.size
+    }
+
     /** Write [head] + the audio part of [local] into [out]. Returns (SHA-256 of out, its size). */
     fun rebuild(local: File, head: ByteArray, out: File): Pair<String, Long> {
         val start = headLength(local) ?: throw IllegalStateException("no audio part found")
