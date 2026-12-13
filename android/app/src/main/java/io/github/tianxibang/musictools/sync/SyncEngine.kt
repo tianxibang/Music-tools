@@ -139,11 +139,15 @@ class SyncEngine(
         val pc = prefs.pc ?: throw SyncException(0, "Not paired with a PC yet")
         val result = SyncResult()
         log.setFailed(loadPending().failed)
+        // "Check all files" reads the phone's own music first: that needs no PC, and the sync after it
+        // (now, or the next one when the PC isn't reachable) replaces what's damaged or missing
+        if (fullCheck) checkLocal()
         log.status("Looking for ${pc.name}…")
         val client = Connection.open(context)
         log.line("Connected to ${pc.name} " + if (client.host == USB_HOST) "by USB cable" else "at ${client.host}", Level.OK)
         try {
-            val full = fullCheck || runCatching { client.checkRequested() }.getOrDefault(false)
+            // Asked by the PC (and not just done here): check every file against the PC's checksums too
+            val full = !fullCheck && runCatching { client.checkRequested() }.getOrDefault(false)
             if (full) log.line("Checking every file on the phone against the PC's checksums")
             sendNewFlacs(client, result)
             finishPending(client, result)
@@ -399,13 +403,55 @@ class SyncEngine(
         if (tagged > 0) log.line("$tagged song${if (tagged == 1) "" else "s"} only had new tags: updated without " +
             "downloading ${if (tagged == 1) "it" else "them"} again", Level.OK)
         val songs = files.count { isSong(it.path) }
-        val report = CheckReport(full, songs, (songs - damaged.size - missing.size).coerceAtLeast(0), new, checked,
+        val report = CheckReport(full || fullCheck, songs, (songs - damaged.size - missing.size).coerceAtLeast(0), new,
+            checked,
             repaired, damaged, missing)
+        if (!fullCheck || damaged.isNotEmpty() || missing.isNotEmpty() || repaired.isNotEmpty() || new > 0) {
+            log.setCheck(LastCheck(System.currentTimeMillis(), report))
+        }
         runCatching { client.sendReport(report) }
             .onFailure { log.line("Couldn't send the check report to the PC: ${it.message}", Level.WARN) }
         // Leftovers of interrupted downloads
         musicDir.walkTopDown().filter { it.isFile && it.name.startsWith(".") && it.name.endsWith(".part") }
             .forEach { it.delete() }
+    }
+
+    /**
+     * Re-read every song on the phone and compare it with the checksum it had when it arrived (or when it was
+     * last checked). Needs no PC. The checksums found are remembered, so the next sync sees which copies
+     * differ from the PC's and downloads them again; missing songs are downloaded again anyway.
+     */
+    private suspend fun checkLocal() {
+        val hashes = loadHashes()
+        val musicDir = File(prefs.settings.musicDir).canonicalFile
+        val songs = hashes.entries.filter { isSong(it.key) }
+        val damaged = mutableListOf<String>()
+        val missing = mutableListOf<String>()
+        log.line("Checking every song on the phone (${songs.size})")
+        songs.forEachIndexed { i, (path, known) ->
+            currentCoroutineContext().ensureActive()
+            val f = File(path)
+            val rel = runCatching { f.relativeTo(musicDir).path }.getOrDefault(f.name)
+            log.status("Checking ${f.name}", i, songs.size)
+            if (!f.exists()) {
+                missing += rel
+                return@forEachIndexed
+            }
+            val (sha, audio) = runCatching { AudioFile.hashes(f) }.getOrNull() ?: ("" to "")
+            if (sha.isEmpty() || f.length() != known.size || !sha.equals(known.sha256, ignoreCase = true)) {
+                damaged += rel
+                log.line("$rel is damaged (or was changed on the phone)", Level.WARN)
+            }
+            hashes[path] = LocalHash(f.length(), f.lastModified(), sha, audio, System.currentTimeMillis())
+            if (i % 50 == 49) saveHashes(hashes)
+        }
+        saveHashes(hashes)
+        val ok = songs.size - damaged.size - missing.size
+        log.line(if (damaged.isEmpty() && missing.isEmpty()) "All ${songs.size} songs are fine"
+            else "${damaged.size} damaged, ${missing.size} missing: they're downloaded again when the PC is reachable",
+            if (damaged.isEmpty() && missing.isEmpty()) Level.OK else Level.WARN)
+        log.setCheck(LastCheck(System.currentTimeMillis(),
+            CheckReport(true, songs.size, ok, 0, songs.size, emptyList(), damaged, missing)))
     }
 
     /**

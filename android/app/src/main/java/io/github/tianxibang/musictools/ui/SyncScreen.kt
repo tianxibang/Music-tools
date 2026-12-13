@@ -37,6 +37,7 @@ import io.github.tianxibang.musictools.data.Prefs
 import io.github.tianxibang.musictools.sync.AUTO_RETRIES
 import io.github.tianxibang.musictools.sync.Level
 import io.github.tianxibang.musictools.sync.SyncLog
+import io.github.tianxibang.musictools.sync.SyncState
 import io.github.tianxibang.musictools.sync.SyncWorker
 
 @Composable
@@ -98,16 +99,10 @@ fun SyncScreen() {
                         Spacer(Modifier.width(8.dp))
                         Text("Sync now")
                     }
-                    OutlinedButton(onClick = { SyncWorker.syncNow(context, full = true) }, Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.VerifiedUser, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Check all files")
-                    }
-                    Hint("Syncs, and first compares every song on the phone with the PC's: damaged or missing " +
-                        "ones are downloaded again. The PC shows the result on its Sync page.")
                 }
             }
         }
+        item { MusicCheck(sync, onCheck = { SyncWorker.syncNow(context, full = true) }) }
         if (sync.failed.isNotEmpty()) {
             item {
                 Section("Couldn't sync") {
@@ -149,5 +144,41 @@ fun SyncScreen() {
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+/** The last check of the music on this phone, with the button that checks every song now. */
+@Composable
+private fun MusicCheck(sync: SyncState, onCheck: () -> Unit) {
+    Section("Music on this phone") {
+        val c = sync.check
+        if (c == null) {
+            Hint("Not checked yet. Each sync checks new and changed songs, plus a few others every time.")
+        } else {
+            val r = c.report
+            val bad = r.damaged.size + r.missing.size
+            val ago = DateUtils.getRelativeTimeSpanString(c.time).toString()
+            Text(
+                if (bad == 0) "All %,d songs are fine".format(r.songs)
+                else listOfNotNull(r.damaged.size.takeIf { it > 0 }?.let { "$it damaged" },
+                    r.missing.size.takeIf { it > 0 }?.let { "$it missing" }).joinToString(", "),
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (bad == 0) Palette.Ok else Palette.Err,
+            )
+            Hint("Checked $ago" + (if (r.full) " · every song read" else " · new, changed and a few other songs") +
+                (if (r.repaired.isNotEmpty()) " · ${r.repaired.size} repaired" else ""))
+            (r.damaged.map { "Damaged: $it" } + r.missing.map { "Missing: $it" }).take(8).forEach {
+                Hint(it, Palette.Err)
+            }
+            if (bad > 8) Hint("… and ${bad - 8} more")
+            if (bad > 0) Hint("They're downloaded again at the next sync with the PC.")
+        }
+        OutlinedButton(onClick = onCheck, enabled = !sync.running, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.VerifiedUser, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Check all songs")
+        }
+        Hint("Reads every song on the phone and compares it with the copy the PC sent. Works without the PC; " +
+            "damaged or missing songs are fixed at the next sync.")
     }
 }
