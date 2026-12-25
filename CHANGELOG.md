@@ -2,6 +2,53 @@
 
 Downloads for every version are on the [Releases](https://github.com/tianxibang/Music-tools/releases) page.
 
+## 4.3: Computers that work on their own (2026-12-25)
+
+### Follower computers work on their own and merge with the main PC
+- **Every tool works on a computer that follows the main PC:** Convert, Import, Organize, Cover art & loudness,
+  Playlists, renaming in the Tag editor and moving lyrics files, the Dashboard's pipeline and the watch folder.
+  Each computer works on its own copy of the library.
+- **Each sync merges both sides, like git.** It compares what changed on this computer and on the main PC since
+  the last sync. A change on one side is passed on. Changes that don't clash are combined, for example a new
+  title here and a new genre there, or a move here and new lyrics there. Songs are recognised by their audio,
+  so a renamed or moved song moves on the main PC too, with its Opus copy, lyrics file and playlist entries.
+- **What goes to the main PC:** tags, covers and lyrics; moves and renames; Opus files converted on the follower
+  (also when it only gets the FLAC library); songs imported there (filed by the main PC's own rules); playlists.
+  The main PC passes them on to every device.
+- **Removals wait for your OK.** A song removed on a follower shows up under **Removals waiting for your OK**
+  on the main PC's Sync page. Remove it (it goes to the trash, with its Opus copy) or keep it, and the follower
+  gets it back.
+- **Conflicts:** when the same song changed on both sides in a way that doesn't combine (the same field, moved
+  to two places, removed on one side), the follower's Sync page lists it and you pick **Keep mine** or **Use the
+  main PC's**. A new setting can decide for you: keep the main PC's version, or the newest change.
+- **Change logs:** every computer keeps a history of what changed, what it sent and fetched, and what became of
+  it (**History** on a follower's Sync page). The main PC keeps a copy of every device's history (**Changes from
+  your devices**).
+- Nothing is sent until you press **Send changes**, unless **Send automatically** is on. Until then a sync never
+  overwrites what you changed.
+- The main PC needs 4.3 too for this. With an older main PC, tag and lyrics edits are sent the old way.
+
+### Sync you can trust
+- **Checksums:** the main PC sends a checksum with every file. Phones and follower computers check every
+  download and the songs they already have, and download damaged ones again.
+- **Only the tags changed? Only the tags are sent.** After tag, cover or lyrics edits, devices update the
+  song from the new tags and the audio they already have, instead of downloading the whole file again.
+- **Spot-checks:** every sync re-reads a few of the songs checked longest ago, and the main PC re-reads a few
+  of its own files every hour (**Check this PC's files** reads all of them).
+- **Damage on the main PC isn't passed on.** A file that changed by itself and no longer plays cleanly isn't
+  sent to devices, and a device with a good copy sends it back to repair the main PC.
+- **Check reports:** after each sync, every device tells the main PC what it found. The Sync page shows each
+  device's last check, **Check now** asks a device to check every file, and the Sync page and Dashboard warn
+  when a device has problems it couldn't fix or hasn't synced for a week (change it in Settings).
+- **The phone app** checks its own songs (**Check all songs**) and shows the result; follower computers show
+  theirs on their Sync page.
+- The Dashboard and the phone count every song, not only FLACs.
+
+### Health check
+- **Check the Opus copies:** finds copies that are broken or outdated (tags, cover art or lyrics that differ
+  from the source), and **Re-create Opus copies…** makes them again.
+- A file is called damaged only when the Health check's decode test says so.
+
 ## 4.2.1: Sharing lyrics, and fixes (2026-12-12)
 
 ### Fixes
