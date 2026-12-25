@@ -17,9 +17,17 @@ from .security import cert_fingerprint, client_proof, server_proof
 
 
 class SyncError(Exception):
-    def __init__(self, status, message):
+    """status: the HTTP status (0 when the problem is on this side). data: the server's answer, e.g. "current",
+    the file's checksum on the main PC when a change was refused because it changed there (409)."""
+
+    def __init__(self, status, message, data=None):
         super().__init__(message)
         self.status = status
+        self.data = data or {}
+
+    @property
+    def stale(self):
+        return self.status == 409 and "current" in self.data
 
 
 class Client:
@@ -57,10 +65,11 @@ class Client:
             data = resp.read()
             if resp.status >= 400:
                 try:
-                    msg = json.loads(data)["error"]
+                    body = json.loads(data)
+                    msg = body["error"]
                 except (ValueError, KeyError, TypeError):
-                    msg = f"HTTP {resp.status}"
-                raise SyncError(resp.status, msg)
+                    body, msg = {}, f"HTTP {resp.status}"
+                raise SyncError(resp.status, msg, body if isinstance(body, dict) else {})
             return data if raw else json.loads(data or b"{}")
         finally:
             conn.close()
@@ -189,6 +198,46 @@ class Client:
 
     def acknowledge(self, item_id):
         return self.request("DELETE", f"inbox/{item_id}")
+
+    # --- merging a follower's changes (see incoming): a SyncError with .stale means "changed there, merge first"
+
+    def tags(self, rel, root="library"):
+        """{"tags": the song's tags, lyrics and cover checksum, "sha256"}."""
+        return self.request("GET", f"tags/{quote(rel)}?{urlencode({'root': root})}")
+
+    def push_head(self, rel, head, expect, root="library"):
+        """New tags/cover/lyrics for a file: its new head bytes. Returns {sha256, size, mtime, changed}."""
+        q = urlencode({"root": root, "expect": expect})
+        return self.request("PUT", f"head/{quote(rel)}?{q}", body=head, headers={
+            "Content-Type": "application/octet-stream", "Content-Length": str(len(head))})
+
+    def move(self, src, dst, expect, root="library"):
+        return self.request("POST", "move", {"root": root, "from": src, "to": dst, "sha256": expect})
+
+    def put_file(self, rel, path, expect="", root="opus"):
+        """A whole file; expect is the version it replaces ("" when it's new)."""
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            while chunk := f.read(1 << 20):
+                h.update(chunk)
+        q = urlencode({"root": root, "expect": expect, "sha256": h.hexdigest()})
+        with open(path, "rb") as f:
+            return self.request("PUT", f"files/{quote(rel)}?{q}", body=f, headers={
+                "Content-Type": "application/octet-stream", "Content-Length": str(os.path.getsize(path))})
+
+    def request_delete(self, rel, expect, root="library"):
+        """Ask the main PC to remove a file; it waits for approval there. Returns the request."""
+        return self.request("POST", "delete", {"root": root, "path": rel, "sha256": expect})
+
+    def deletions(self):
+        """This device's removal requests: [{id, root, path, state: waiting|approved|refused}]."""
+        return self.request("GET", "delete")["items"]
+
+    def log(self, since=0):
+        return self.request("GET", f"log?{urlencode({'since': since})}")["entries"]
+
+    def send_log(self, entries):
+        return self.request("POST", "log", {"entries": entries})
 
     def unpair(self):
         return self.request("POST", "unpair")

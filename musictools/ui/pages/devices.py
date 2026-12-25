@@ -198,6 +198,28 @@ class DevicesPage(Page):
         devs.add(hbox(verify, self.fix_opus, None))
         self.add(devs)
 
+        self.removals = Card("Removals waiting for your OK", "A computer that follows this one removed these songs. "
+                             "Remove them here too (they go to the trash, with their Opus copies, and every device "
+                             "follows), or keep them (the computer gets them back).", icon="trash")
+        self.removal_table = _table(["Song", "Asked by", "When"], [420, 160])
+        self.removal_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.removal_table.setMinimumHeight(120)
+        self.removals.add(self.removal_table)
+        approve = button("Remove selected", "danger", "trash")
+        approve.clicked.connect(lambda: self._decide_removals(True))
+        keep = button("Keep selected", icon="undo")
+        keep.clicked.connect(lambda: self._decide_removals(False))
+        self.removals.add(hbox(approve, keep, None))
+        self.add(self.removals)
+
+        from .changes import ChangeLog
+        hist = Card("Changes from your devices", "What each computer changed, sent and fetched, and what this PC "
+                    "did with it.", icon="clock")
+        self.history = ChangeLog(self.server.journal.entries)
+        hist.add(self.history.bar)
+        hist.add(self.history.table)
+        self.add(hist)
+
         inbox = Card("Sent from your devices", "New music from your phone and other computers is filed into your "
                      "library like an import and converted; a phone then swaps its FLAC for the Opus.", icon="down")
         self.inbox_table = _table(["File", "Status", "In library as"], [280, 150])
@@ -220,9 +242,38 @@ class DevicesPage(Page):
         if SETTINGS["net_enabled"]:
             QTimer.singleShot(0, lambda: self._toggle_server(True))
         self._refresh()
+        self._refresh_changes()
 
     def on_show(self):
         self._refresh()
+        self._refresh_changes()
+
+    def _refresh_changes(self):
+        waiting = sorted(self.server.deletions.waiting(), key=lambda i: i["time"])
+        self.removals.setVisible(bool(waiting))
+        self.removal_table.setRowCount(len(waiting))
+        for r, it in enumerate(waiting):
+            song = QTableWidgetItem(it["path"] if it["root"] == "library" else f"Opus export: {it['path']}")
+            song.setData(Qt.UserRole, it["id"])
+            for c, item in enumerate((song, QTableWidgetItem(it["device_name"]), QTableWidgetItem(_ago(it["time"])))):
+                self.removal_table.setItem(r, c, item)
+        self.history.refresh()
+
+    def _decide_removals(self, approve):
+        rows = sorted({i.row() for i in self.removal_table.selectedIndexes()})
+        ids = [self.removal_table.item(r, 0).data(Qt.UserRole) for r in rows]
+        if not ids:
+            QMessageBox.information(self, "Removals", "Select one or more songs first.")
+            return
+        if approve and QMessageBox.question(
+                self, "Remove songs", f"Move {plural(len(ids), 'song')} to the trash, with their Opus copies? "
+                                      f"Every device removes them too.") != QMessageBox.Yes:
+            return
+        for i in ids:
+            self.server.decide_deletion(i, approve)
+        if approve:
+            self.store.reload()
+        self._refresh_changes()
 
     def shutdown(self):
         if self.server.running:
@@ -383,6 +434,10 @@ class DevicesPage(Page):
             self.log.append("A file on this PC is damaged, or one was restored: see Paired devices.", "warn")
         if what == "inbox":
             self.store.reload()  # new files in the library
+        if what in ("library", "log", "deletions"):
+            if what == "deletions" and self.server.deletions.waiting():
+                self.log.append("A device asks to remove songs: approve or keep them below.", "warn")
+            self._refresh_changes()
         self._refresh()
 
     def _refresh(self):

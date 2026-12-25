@@ -26,6 +26,15 @@ def _lyrics_change(old, new):
     return f"Lyrics ({kind}) added" if not old.strip() else f"Lyrics edited ({kind})"
 
 
+def _short(v, n=40):
+    v = str(v).replace("\n", " ")
+    return v if len(v) <= n else v[:n - 1] + "…"
+
+
+def _where(root, rel):
+    return rel if root == "library" else f"Opus export: {rel}"
+
+
 class PairMainDialog(QDialog):
     """Find the main PC on the network (or type its address) and pair with the code it shows."""
 
@@ -95,8 +104,8 @@ class FollowerPanel(Page):
         super().__init__(win, embedded)
         self.follower = win.follower
 
-        main = Card("Main PC", "This computer mirrors the main PC's library and can send it new music and tag "
-                    "edits. Everything else is changed on the main PC.", icon="disk")
+        main = Card("Main PC", "This computer keeps its own copy of the main PC's library and works on it with "
+                    "every tool. Each sync merges what changed here with what changed there.", icon="disk")
         self.main_status = label("", wrap=True)
         main.add(self.main_status)
         self.pair_btn = button("Pair with the main PC…", "primary", "link")
@@ -130,8 +139,9 @@ class FollowerPanel(Page):
         main.add(self.check_label)
         self.add(main)
 
-        out = Card("Send to the main PC", "New music and tag edits from this computer. The main PC files them and "
-                   "passes them on to all your devices.", icon="up")
+        out = Card("Changes on this computer", "What you changed here (tags, lyrics, covers, moves, conversions, "
+                   "new music) goes to the main PC, which passes it on to all your devices. Removals wait for "
+                   "your OK on the main PC.", icon="up")
         self.new_folder = PathPicker(SETTINGS["follow_new_music"])
         self.new_folder.edit.editingFinished.connect(self._save)
         nf = FormGrid()
@@ -146,22 +156,40 @@ class FollowerPanel(Page):
         for col, width in enumerate((330, 330)):
             self.tree.setColumnWidth(col, width)
         out.add(self.tree)
-        self.send_btn = self.lock(button("Send ticked", "primary", "up"))
+        self.send_btn = self.lock(button("Send changes", "primary", "up",
+                                         tip="Sync now and send everything ticked (conflicts wait for you)"))
         self.send_btn.clicked.connect(self.send)
-        self.mine_btn = self.lock(button("Keep mine", tip="For the selected conflicts: overwrite the main PC's "
-                                                          "value with yours"))
+        self.mine_btn = self.lock(button("Keep mine", tip="For the selected conflicts: send this computer's "
+                                                          "version (the main PC's other changes stay)"))
         self.mine_btn.clicked.connect(self.keep_mine)
-        self.theirs_btn = self.lock(button("Use the main PC's", tip="Drop the selected edits; the next sync brings back the "
-                                                          "main PC's version"))
+        self.theirs_btn = self.lock(button("Use the main PC's", tip="For the selected conflicts: drop the change "
+                                                                    "made here; the main PC's version comes back"))
         self.theirs_btn.clicked.connect(self.use_theirs)
         refresh = button("", "ghost", "refresh", "Refresh the list")
         refresh.clicked.connect(self.refresh)
         out.add(hbox(self.send_btn, self.mine_btn, self.theirs_btn, None, refresh))
-        self.send_auto = Toggle("Send automatically when syncing (conflicts always wait for you)",
-                                SETTINGS["follow_send_auto"])
+        self.send_auto = Toggle("Send automatically when syncing", SETTINGS["follow_send_auto"])
         self.send_auto.toggled.connect(self._save)
         out.add(self.send_auto)
+        self.conflict_mode = QComboBox()
+        for key, text in (("ask", "Ask me each time"), ("main", "Keep the main PC's version"),
+                          ("newest", "Keep the newest change")):
+            self.conflict_mode.addItem(text, key)
+        self.conflict_mode.setCurrentIndex(max(0, self.conflict_mode.findData(SETTINGS["follow_conflicts"])))
+        self.conflict_mode.currentIndexChanged.connect(self._save)
+        cf = FormGrid()
+        cf.add("When a song changed here and there", self.conflict_mode, "Changes that don't clash are merged by "
+               "themselves; this is for the ones that do (the same field, or removed on one side).")
+        out.add(cf)
         self.add(out)
+
+        from .changes import ChangeLog
+        hist = Card("History", "Everything that changed on this computer and what became of it. The main PC keeps "
+                    "a copy.", icon="clock")
+        self.history = ChangeLog(lambda: self.follower.journal.entries(), show_device=False)
+        hist.add(self.history.bar)
+        hist.add(self.history.table)
+        self.add(hist)
 
         self.log = LogPanel(self.jobs, 140)
         self.log.view.setMaximumHeight(220)
@@ -178,13 +206,16 @@ class FollowerPanel(Page):
         SETTINGS["follow_get"] = self.get.currentData()
         SETTINGS["follow_auto"] = self.auto.isChecked()
         SETTINGS["follow_send_auto"] = self.send_auto.isChecked()
+        SETTINGS["follow_conflicts"] = self.conflict_mode.currentData()
         SETTINGS["follow_new_music"] = self.new_folder.text() or SETTINGS["follow_new_music"]
         SETTINGS.save()
         self.refresh()
 
     def load_settings(self):
         """Show values changed on the Settings page."""
-        with QSignalBlocker(self.get), QSignalBlocker(self.auto), QSignalBlocker(self.send_auto):
+        with QSignalBlocker(self.get), QSignalBlocker(self.auto), QSignalBlocker(self.send_auto), \
+                QSignalBlocker(self.conflict_mode):
+            self.conflict_mode.setCurrentIndex(max(0, self.conflict_mode.findData(SETTINGS["follow_conflicts"])))
             self.get.setCurrentIndex([k for k, _ in GETS].index(SETTINGS["follow_get"]))
             self.auto.setChecked(SETTINGS["follow_auto"])
             self.auto.setText(f"Sync automatically every {SETTINGS['follow_interval']} minutes while Music Tools "
@@ -210,7 +241,8 @@ class FollowerPanel(Page):
         self.where.setText(" · ".join(parts) + "  (change the folders in Settings)")
         last = self.follower.state.get("last") or {}
         self.last.setText(f"Last sync {_ago(last['time'])}: {last.get('got', 0)} updated, "
-                          f"{last.get('removed', 0)} removed" if last.get("time") else "Not synced yet")
+                          f"{last.get('removed', 0)} removed, {last.get('sent', 0)} sent"
+                          if last.get("time") else "Not synced yet")
         check = self.follower.state.get("check")
         if check:
             from ...core.netsync.library import describe_report
@@ -220,12 +252,41 @@ class FollowerPanel(Page):
             self.check_label.setStyleSheet(f"color: {theme.ERR if bad else theme.OK};")
         self.check_label.setVisible(bool(check))
         self._fill_outbox()
+        self.history.refresh()
 
     def _fill_outbox(self):
         self.tree.clear()
-        errors = self.follower.state["errors"]
-        files = self.follower.new_music()
-        edits = self.follower.state["edits"]
+        f = self.follower
+        errors = f.state["errors"]
+        files = f.new_music()
+        merges = f.state.get("merges")
+        edits = [] if merges else f.state["edits"]        # an older main PC: tag edits go the old way
+        conflicts, unsent = f.conflicts(), f.unsent()
+        if conflicts:
+            sec = self._section(f"Changed here and on the main PC: choose ({len(conflicts)})")
+            for c in conflicts:
+                fields = c.get("fields") or {}
+                note = "; ".join(f"{FIELD_LABELS.get(k, k)}: “{_short(m)}” here, “{_short(t)}” there"
+                                 for k, (m, t) in fields.items())
+                item = QTreeWidgetItem(sec, [_where(c["root"], c["path"]), c["what"], note])
+                item.setData(0, Qt.UserRole, ("conflict", (c["root"], c["path"])))
+                item.setForeground(1, QColor(theme.ERR))
+                item.setToolTip(1, "Select it and choose “Keep mine” or “Use the main PC's”.")
+                item.setToolTip(2, note)
+        if unsent:
+            sec = self._section(f"Not sent yet ({len(unsent)})")
+            for u in unsent:
+                what = {"add": "New", "delete": "Removed here", "move": f"Moved to {u.get('to')}",
+                        "edit": "Tags, cover or lyrics changed", "replace": "Replaced"}.get(u["kind"], u["kind"])
+                item = QTreeWidgetItem(sec, [_where(u["root"], u["path"]), what,
+                                             "Removals wait for your OK on the main PC" if u["kind"] == "delete" else ""])
+                item.setData(0, Qt.UserRole, ("change", (u["root"], u["path"])))
+        waiting = list(f.state.get("deletions", {}))
+        if waiting:
+            sec = self._section(f"Removals waiting for your OK on the main PC ({len(waiting)})")
+            for key in waiting:
+                root, rel = key.split(":", 1)
+                QTreeWidgetItem(sec, [_where(root, rel), "Remove everywhere", "Approve it on the main PC's Sync page"])
         if files:
             sec = self._section(f"New music ({len(files)})")
             for p in files:
@@ -255,9 +316,9 @@ class FollowerPanel(Page):
                     item.setForeground(2, QColor(theme.WARN))
                     item.setToolTip(2, "Changed on the main PC too. “Keep mine” overwrites it, “Use the main PC's” "
                                        "drops your edit.")
-        if not files and not edits:
-            empty = QTreeWidgetItem(["Nothing to send. Drop music into the New music folder, or edit tags in the "
-                                     "Tag editor."])
+        if not (files or edits or conflicts or unsent or waiting):
+            empty = QTreeWidgetItem(["Nothing to send. Changes you make here (or music dropped into the New music "
+                                     "folder) show up after the next sync."])
             empty.setFirstColumnSpanned(True)
             empty.setForeground(0, QColor(theme.MUTED))
             self.tree.addTopLevelItem(empty)
@@ -334,29 +395,55 @@ class FollowerPanel(Page):
                         job, log=self.log, on_done=done)
 
     def send(self):
+        """Sync and send: the changes found here, and the ticked new music (old-style tag edits too)."""
         chosen = self._items(checked=True)
         files = [Path(v) for k, v in chosen if k == "file"]
         edits = {v for k, v in chosen if k == "edit"}
-        if not files and not edits:
-            return
-        self._send(files, edits, force=set())
+        if not self.follower.state.get("merges") and (files or edits):
+            return self._send(files, edits, force=set())
+
+        def job(ctx):
+            res = self.follower.sync(ctx, send=True)
+            if files:
+                self.follower.send(ctx, files=files, edit_ids=[])
+            return res
+
+        self.jobs.start("Sending changes to the main PC", job, log=self.log, on_done=self._synced)
+
+    def _synced(self, _):
+        self.store.reload()
+        self.refresh()
 
     def keep_mine(self):
-        ids = {v for k, v in self._items(selected=True) if k == "edit"}
-        conflicted = {e["id"] for e in self.follower.state["edits"] if e["id"] in ids and e["conflicts"]}
-        if not conflicted:
-            QMessageBox.information(self, "Keep mine", "Select one or more conflicts first.")
-            return
-        self._send([], conflicted, force=conflicted)
+        self._decide("mine")
 
     def use_theirs(self):
-        ids = {v for k, v in self._items(selected=True) if k == "edit"}
-        if not ids:
-            QMessageBox.information(self, "Use the main PC's", "Select one or more tag edits first.")
+        self._decide("main")
+
+    def _decide(self, choice):
+        picked = self._items(selected=True)
+        conflicts = [v for k, v in picked if k == "conflict"]
+        ids = {v for k, v in picked if k == "edit"}
+        if not conflicts and not ids:
+            QMessageBox.information(self, "Choose a version", "Select one or more conflicts first.")
             return
-        self.follower.discard_edits(ids)
-        self.log.append(f"Dropped {plural(len(ids), 'edit')}; the next sync brings back the main PC's tags.")
-        self.refresh()
+        if ids and choice == "main":
+            self.follower.discard_edits(ids)
+        if ids and choice == "mine":
+            conflicted = {e["id"] for e in self.follower.state["edits"] if e["id"] in ids and e["conflicts"]}
+            return self._send([], conflicted, force=conflicted)
+        for root, rel in conflicts:
+            self.follower.resolve(root, rel, choice)
+        if not conflicts:
+            self.refresh()
+            return
+        self.log.append(f"{plural(len(conflicts), 'conflict')}: "
+                        f"{'sending your version' if choice == 'mine' else 'bringing back the main PC’s version'}.")
+
+        def job(ctx):
+            return self.follower.sync(ctx, send=True)
+
+        self.jobs.start("Syncing with the main PC", job, log=self.log, on_done=self._synced)
 
     def _send(self, files, edits, force):
         def job(ctx):

@@ -3,9 +3,10 @@
 The main PC holds the truth. A follower
 - downloads the main PC's FLAC library and/or Opus export (what it gets is a setting) and removes what the main
   PC removed, but only files a sync put there itself;
-- keeps an outbox: new music dropped in its "New music" folder, and tag edits made in its tag editor. Sending
-  them (by hand, or automatically) hands them to the main PC, which files them like any other import and
-  passes them on to every device.
+- works on its own copy like the main PC does (tags, lyrics, covers, organizing, converting, importing), and
+  merges those changes with the main PC's at each sync, like git (see follow_merge and merge);
+- keeps an outbox for new music dropped in its "New music" folder. Sending (by hand, or automatically) hands
+  it to the main PC, which files it like any other import and passes it on to every device.
 """
 
 import json
@@ -20,14 +21,10 @@ from ..tags import FIELD_LABELS
 from ..util import AUDIO_EXTS, human_size as _size, remove_empty_dirs, trash as util_trash
 from . import audiofile
 from .client import Client, SyncError
+from .follow_merge import MergeMixin
 from .security import Identity, state_dir
 
 ROOTS = {"flac": ["library"], "opus": ["opus"], "both": ["library", "opus"]}
-_NAMES = {"library": "Library", "opus": "Opus export"}
-
-
-def _when(t):
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
 _NAMES = {"library": "Library", "opus": "Opus export"}
 
 
@@ -42,7 +39,7 @@ def _rec(v):
     return tuple(v[:5] + [0, 0, "", "", 0][len(v):])
 
 
-class Follower:
+class Follower(MergeMixin):
     def __init__(self, settings, path=None, trash=None):
         self.settings = settings
         self.path = Path(path or state_dir() / "follow.json")
@@ -57,6 +54,7 @@ class Follower:
         self.state.setdefault("edits", [])
         self.state.setdefault("errors", {})  # new music that couldn't be sent: {path: error}
         self.state.setdefault("last", {})
+        self._merge_init()
 
     def save(self):
         with self._lock:
@@ -147,9 +145,10 @@ class Follower:
         Also fills self.check: how many songs there should be, and how many copies were hashed."""
         out = {}
         self.check = {"songs": 0, "checked": 0}
-        guarded = self.protected()
+        guarded = self.protected() | self.pending
         for root in ROOTS[self.settings["follow_get"]]:
             files = client.manifest(root)
+            self._remote_paths[root] = {f["path"] for f in files}
             local = Path(self._local(root))
             if not files:
                 ctx.log(f"The main PC's {_NAMES[root].lower()} is empty: "
@@ -276,8 +275,19 @@ class Follower:
         sent = {}
         if send is None:
             send = self.settings["follow_send_auto"]
-        if send:
+        merged = self.merge(ctx, client, send)
+        if merged is None and send:          # an older main PC: tag edits go the old way
             sent = self.send(ctx, client)
+        elif merged is not None:
+            if send:
+                sent = self.send(ctx, client, edit_ids=[])     # the New music folder
+            sent = {"sent": merged["sent"] + sent.get("sent", 0), "conflicts": merged["conflicts"],
+                    "waiting": merged["waiting"], "here": merged["here"]}
+            if merged["here"]:
+                ctx.log(f"{merged['here']} changes made here wait to be sent.")
+            if merged["conflicts"]:
+                ctx.log(f"{merged['conflicts']} songs were changed here and on the main PC: choose which "
+                        f"version to keep on the Sync page.", "warn")
         plans = self.plan(ctx, client, full)
         got = removed = tagged = 0
         found = {"new": 0, "repaired": [], "damaged": [], "missing": [], "restored": restored}
@@ -310,7 +320,13 @@ class Follower:
                         if damaged or new:
                             found["damaged" if damaged else "missing"].append(f["path"])
                 if sha:
-                    synced[f["path"]] = [f["size"], f["mtime"], sha, f.get("audio", ""), time.time()]
+                    # the audio fingerprint tells a tag edit from new audio: work it out if the main PC hasn't yet
+                    audio = f.get("audio") or (audiofile.hashes(dest, ctx.check)[1] if how != "tags" else "")
+                    synced[f["path"]] = [f["size"], f["mtime"], sha, audio, time.time()]
+                    self._remember_tags(root, f["path"], dest)
+                    if not damaged:
+                        self._note("add" if new else "edit", root, f["path"], "fetched",
+                                   detail="" if new else why)
                     got += 1
                     if damaged:
                         found["repaired"].append(f["path"])
@@ -322,12 +338,17 @@ class Follower:
                 rel = p.relative_to(self._local(root)).as_posix()
                 if self.trash(p):
                     synced.pop(rel, None)
+                    self._note("delete", root, rel, "fetched")
                     removed += 1
                     ctx.log(f"  removed {rel}", "warn")
             if removals:
                 remove_empty_dirs(self._local(root))
         self.state["last"] = {"time": time.time(), "got": got, "tags": tagged, "removed": removed, **sent}
-        self.save()
+        self.after_mirror()
+        try:
+            self.share_log(client)
+        except (OSError, SyncError) as e:
+            ctx.log(f"Couldn't send the change log to the main PC: {e}", "warn")
         bad = len(found["damaged"]) + len(found["missing"])
         report = {**found, **self.check, "full": full, "ok": max(0, self.check["songs"] - bad)}
         self.state["check"] = {**report, "time": time.time(),

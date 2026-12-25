@@ -66,6 +66,7 @@ DEFAULTS = {
     "follow_auto": True,
     "follow_interval": 30,           # minutes
     "follow_send_auto": False,
+    "follow_conflicts": "ask",       # ask | main | newest: a song changed on a follower and the main PC
     "follow_new_music": str(MUSIC / "New music"),
     "device_stale_days": 7,          # warn on the main PC when a paired device hasn't synced for this long (0: never)
     "follow_big_delete": 50,         # more removals than this (and over 10 % of the files) need a confirmation

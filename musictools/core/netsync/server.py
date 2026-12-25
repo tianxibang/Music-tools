@@ -27,6 +27,17 @@ Routes (JSON unless noted, everything under /api/v1):
                                  "restore": [{root, path, sha256}] files damaged here that it may have
   POST   /check                 a device's check report: {full, songs, ok, new, checked, repaired, damaged, missing}
                                  (lists of paths, with *_count when they were cut short)
+
+Changes from follower computers (see incoming; each names the version it was made on, expect=<sha256>, and
+is refused with 409 {"error", "current"} when the file here changed since: the device merges first):
+  GET    /tags/<path>?root=     the song's tags, lyrics and cover checksum, for a 3-way merge
+  PUT    /head/<path>?root=&expect=          new tags, cover and lyrics: the file's new head (binary body)
+  POST   /move                  {root, from, to, sha256}: move or rename a file
+  PUT    /files/<path>?root=&expect=&sha256= a whole file: an Opus copy, .lrc, playlist, or replaced song
+  POST   /delete                {root, path, sha256}: ask for a removal; it waits for approval on this PC
+  GET    /delete                this device's removal requests and their state (waiting, approved, refused)
+  GET    /log?since=            this PC's change log
+  POST   /log                   {"entries": [...]}: a device's change log entries, kept here with its name
 """
 
 import ipaddress
@@ -41,8 +52,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..util import APP_VERSION
 from . import PORT, PROTOCOL
+from . import incoming
 from .library import HashCache, Inbox, Reports, manifest, safe_join
-from .security import Identity, PairingSession, Registry, server_proof
+from .merge import Journal, song_tags
+from .security import Identity, PairingSession, Registry, server_proof, state_dir
 from .tools import (RemotePipeline, TrackIndex, apply_tag_edits, delete_playlist, library_file, list_playlists,
                     save_playlist, summary)
 
@@ -136,6 +149,9 @@ class SyncServer:
         self.hashes = None
         self.stopping = threading.Event()
         self.reports = Reports()
+        self.journal = Journal(state_dir() / "changes.jsonl", device=self.identity.name)
+        self.deletions = incoming.Deletions(trash=trash)
+        self.changing = threading.Lock()     # one change from a device at a time
 
     def warnings(self):
         """What the main PC should point out about its devices: problems a device reported but couldn't fix,
@@ -150,6 +166,20 @@ class SyncServer:
             if days and d.last_seen and time.time() - d.last_seen > days * 86400:
                 out.append((d.id, f"{d.name} hasn't synced for {int((time.time() - d.last_seen) // 86400)} days"))
         return out
+
+    def decide_deletion(self, item_id, approve):
+        """Approve or refuse a device's removal request. Returns the request, or None."""
+        s = self.settings
+        with self.changing:
+            it = self.deletions.decide(item_id, approve, s.library, s.opus)
+        if it:
+            self.journal.add("delete", it["path"], "done" if approve else "refused",
+                             detail=f"asked by {it['device_name']}")
+            self.log(f"{'Removed' if approve else 'Kept'} {it['path']} ({it['device_name']} asked to remove it).",
+                     "warn" if approve else "info")
+            self.on_change("deletions")
+            self.on_change("library")
+        return it
 
     def restore_list(self):
         """Files damaged on this PC, as devices know them: [{root, path, sha256}]."""
@@ -297,12 +327,20 @@ class _Handler(BaseHTTPRequestHandler):
                        ("GET", "pipeline"): self._pipeline_status, ("POST", "pipeline"): self._pipeline_start,
                        ("GET", "check"): self._check_get, ("POST", "check"): self._check_report,
                        ("GET", "head"): self._head, ("PUT", "restore"): self._restore,
+                       ("GET", "tags"): self._tags, ("PUT", "head"): self._head_put,
+                       ("POST", "move"): self._move, ("PUT", "files"): self._file_put,
+                       ("POST", "delete"): self._delete_request, ("GET", "delete"): self._delete_list,
+                       ("GET", "log"): self._log_get, ("POST", "log"): self._log_post,
                        }.get((method, route))
             if not handler:
                 raise ApiError(404, "Not found")
             handler(device, rest, query)
         except ApiError as e:
             self._json({"error": str(e)}, e.status)
+        except incoming.Stale as e:
+            self._json({"error": str(e), "current": e.current}, 409)
+        except incoming.Refused as e:
+            self._json({"error": str(e)}, 400)
         except (ConnectionError, TimeoutError):
             self.close_connection = True
         except Exception as e:
@@ -422,6 +460,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _unpair(self, device, rest, query):
         self.sync.registry.remove(device)
+        self.sync.deletions.forget(device)
         self.sync.reports.forget(device)
         self.sync.on_change("devices")
         self._json({"ok": True})
@@ -526,7 +565,7 @@ class _Handler(BaseHTTPRequestHandler):
                               s.get("lyrics_save", "embed"))
         if res["applied"]:
             self.sync.log(f"Tags of {path.name} changed from {self._device_name(device)}.")
-            self.sync.on_change("library")
+            self._changed(device, "edit", str(data.get("path", "")), ", ".join(res["applied"]))
         self._json(res)
 
     def _playlists(self, device, rest, query):
@@ -580,6 +619,100 @@ class _Handler(BaseHTTPRequestHandler):
         if not started:
             raise ApiError(409, "The PC is busy with another job. Try again when it's done.")
         self.sync.on_change("pipeline")
+        self._json({"ok": True})
+
+    # --- changes from follower computers (see incoming)
+
+    def _changed(self, device, kind, path, detail="", to=""):
+        self.sync.journal.add(kind, path, "done", to=to, detail=detail, device=self._device_name(device))
+        self.sync.on_change("library")
+
+    def _tags(self, device, rest, query):
+        path = safe_join(self._root(query), rest)
+        if not path or not path.is_file():
+            raise ApiError(404, "No such file")
+        hashes = self.sync.hashes
+        sha = hashes.get(path) if hashes else ""
+        self._json({"tags": song_tags(path), "sha256": sha, "audio": hashes.known_audio(path) if hashes else ""})
+
+    def _head_put(self, device, rest, query):
+        s = self.sync.settings
+        root = "library" if query.get("root") == "library" else "opus"
+        with self.sync.changing:
+            res = incoming.apply_head(root, rest, self.rfile, self._length(), query.get("expect", ""),
+                                      s.library, s.opus, self.sync.hashes, s.get("lyrics_save", "embed"))
+        if res["changed"]:
+            self.sync.log(f"{', '.join(res['changed']).capitalize()} of {Path(rest).name} changed from "
+                          f"{self._device_name(device)}.")
+            self._changed(device, "edit", rest, ", ".join(res["changed"]))
+        self._json(res)
+
+    def _move(self, device, rest, query):
+        s = self.sync.settings
+        data = self._body()
+        root = "library" if data.get("root") == "library" else "opus"
+        src, dst = str(data.get("from", "")), str(data.get("to", ""))
+        with self.sync.changing:
+            res = incoming.apply_move(root, src, dst, str(data.get("sha256", "")), s.library, s.opus,
+                                      self.sync.hashes)
+        if not res.get("already"):
+            self.sync.log(f"{Path(src).name} moved to {dst} from {self._device_name(device)}.")
+            self._changed(device, "move", src, to=dst)
+        self._json(res)
+
+    def _file_put(self, device, rest, query):
+        s = self.sync.settings
+        root = "library" if query.get("root") == "library" else "opus"
+        expect = query.get("expect", "")
+        with self.sync.changing:
+            res = incoming.receive_file(root, rest, self.rfile, self._length(), query.get("sha256", ""), expect,
+                                        s.library, s.opus, self.sync.hashes, self.sync.trash)
+        self.sync.log(f"{Path(rest).name} {'replaced' if expect else 'received'} from {self._device_name(device)}.")
+        self._changed(device, "replace" if expect else "add", rest)
+        self._json(res)
+
+    def _delete_request(self, device, rest, query):
+        s = self.sync.settings
+        data = self._body()
+        root = "library" if data.get("root") == "library" else "opus"
+        rel = str(data.get("path", ""))
+        path = safe_join(self._root({"root": root}), rel)
+        if not path:
+            raise ApiError(400, "Bad path")
+        if not path.is_file():
+            return self._json({"state": "approved", "already": True})
+        hashes = self.sync.hashes
+        cur = hashes.get(path) if hashes else ""
+        if data.get("sha256") and cur and cur != data["sha256"]:
+            raise incoming.Stale(cur)
+        it, new = self.sync.deletions.request(device, self._device_name(device), root, rel, cur)
+        if new:
+            self.sync.log(f"{self._device_name(device)} asks to remove {rel}: waiting for your OK.", "warn")
+            self.sync.journal.add("delete", rel, "waiting", device=self._device_name(device))
+            self.sync.on_change("deletions")
+        self._json(it)
+
+    def _delete_list(self, device, rest, query):
+        self._json({"items": self.sync.deletions.for_device(device)})
+
+    def _log_get(self, device, rest, query):
+        try:
+            since = float(query.get("since", 0))
+        except ValueError:
+            since = 0
+        self._json({"entries": self.sync.journal.entries(since, limit=5000)})
+
+    def _log_post(self, device, rest, query):
+        entries = self._body().get("entries")
+        if not isinstance(entries, list) or len(entries) > 5000:
+            raise ApiError(400, "entries required")
+        name = self._device_name(device)
+        for e in entries:
+            if isinstance(e, dict) and isinstance(e.get("path"), str) and isinstance(e.get("kind"), str):
+                self.sync.journal.add(e["kind"][:20], e["path"][:1000], str(e.get("state", ""))[:20],
+                                      to=str(e.get("to", ""))[:1000], detail=str(e.get("detail", ""))[:500],
+                                      device=name, t=e.get("time") if isinstance(e.get("time"), (int, float)) else None)
+        self.sync.on_change("log")
         self._json({"ok": True})
 
     def _device_name(self, device):

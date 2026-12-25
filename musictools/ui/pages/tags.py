@@ -340,10 +340,6 @@ class TagsPage(Page):
         if SETTINGS["role"] == "follower":
             self.win.follower.record_tag_edit(path, old, changes)
 
-    def set_follower(self, on, main_name):
-        # Tag edits are fine (they're sent to the main PC); renaming files would fight the mirror
-        self.rename_btn.setVisible(not on)
-
     def rename(self):
         dlg = RenameDialog(self, self.selected(), self.store.tracks)
         if dlg.exec() != QDialog.Accepted or not dlg.moves:

@@ -197,14 +197,13 @@ class MainWindow(QMainWindow):
         check_on_startup(self)
 
     def apply_role(self):
-        """Main library, or a follower of another PC: tools that change the library move to the main PC."""
+        """Main library, or a follower of another PC. A follower works on its own copy with every tool; its
+        changes are merged with the main PC's when it syncs."""
         follower = SETTINGS["role"] == "follower"
         main = self.follower.main
         name = main["name"] if follower and main else "the main PC"
         for p in self.pages:
             p.set_follower(follower, name)
-        if follower and SETTINGS["watch"]:
-            self.set_watch(False)
 
     # --- sidebar
 

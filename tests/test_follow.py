@@ -126,7 +126,8 @@ def test_damaged_copies_are_downloaded_again(pcs):
     assert describe_report(report) == "All 3 songs OK · every file checked"
 
     # A song that can't be downloaded is reported as missing
-    (laptop.opus / "Band-One.opus").unlink()
+    make(main.library / "Band-Four.flac", "Four", 600)
+    convert.convert(Context(), main.library, main.opus, 64, 2)
     real = f.client
 
     def broken_client():
@@ -136,7 +137,7 @@ def test_damaged_copies_are_downloaded_again(pcs):
     f.client = broken_client
     f.sync(Context())
     report = server.reports.get(device)
-    assert report["missing"] == ["Band-One.opus"] and report["ok"] == 2
+    assert report["missing"] == ["Band-Four.opus"] and report["ok"] == 3
     assert describe_report(report) == "1 missing"
 
 

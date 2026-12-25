@@ -109,8 +109,14 @@ OPTIONS = [
            "bool"),
     Option("follow_interval", "follow", "Follower: check every", "How often a follower looks for changes on the "
            "main PC.", "int", min=5, max=1440, unit="minutes"),
-    Option("follow_send_auto", "follow", "Follower: send changes automatically", "Send tag and lyrics edits "
-           "made on a follower to the main PC without asking.", "bool"),
+    Option("follow_send_auto", "follow", "Follower: send changes automatically", "Send what's changed on a "
+           "follower (tags, lyrics, covers, moves, converted and imported songs) to the main PC without asking. "
+           "Removals always wait for your OK on the main PC.", "bool"),
+    Option("follow_conflicts", "follow", "Follower: when a song changed on both",
+           "What happens when the same song was changed on a follower and on the main PC in ways that don't "
+           "combine (other changes are merged by themselves).", "choice",
+           [("ask", "Ask me each time"), ("main", "Keep the main PC's version"),
+            ("newest", "Keep the newest change")]),
     Option("follow_new_music", "follow", "Follower: new music folder", "Where a follower puts songs to send to "
            "the main PC.", "folder"),
     Option("device_stale_days", "follow", "Warn when a device hasn't synced for",

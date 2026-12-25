@@ -107,10 +107,6 @@ class DashboardPage(Page):
         self.refresh()
 
     def set_follower(self, on, main_name):
-        self.watch_card.setEnabled(not on)
-        for w in (self.pipeline_card, self.watch_card):
-            w.setToolTip(f"This computer follows {main_name}: this runs on the main PC." if on else "")
-        self.pipeline_card.setEnabled(not on)
         self.refresh_phone()
 
     def _open_sync(self):

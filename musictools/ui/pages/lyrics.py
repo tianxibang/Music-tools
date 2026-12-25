@@ -333,10 +333,6 @@ class LyricsPage(Page):
     def confirm_close(self):
         return self._confirm_discard()
 
-    def set_follower(self, on, main_name):
-        # lyrics edits are sent to the main PC like tag edits; moving them between files would fight the mirror
-        self.files_btn.setVisible(not on)
-
     def _reload(self):
         path = self.track.path if self.track else None
         self.model.set_tracks(self.store.tracks)
