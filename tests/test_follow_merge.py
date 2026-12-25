@@ -165,3 +165,14 @@ def test_an_edit_in_the_same_second_as_the_sync_is_still_seen(two):
     os.utime(song, ns=(mtime * 10**9 + 400_000_000,) * 2)          # and within the same second
     f.sync(Context(), send=True)
     assert title(main.library / "Band-One.flac") == "Uno"
+
+
+def test_an_edit_on_the_main_pc_in_the_same_second_is_still_seen(two):
+    import os
+    main, laptop, f, server = two
+    there = main.library / "Band-One.flac"
+    size, mtime = f.state["synced"]["library"]["Band-One.flac"][:2]
+    tags.write_tags(there, {"title": "Uno"})
+    os.utime(there, ns=(mtime * 10**9 + 400_000_000,) * 2)         # same second as at the last sync
+    f.sync(Context())
+    assert title(laptop.library / "Band-One.flac") == "Uno"

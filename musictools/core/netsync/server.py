@@ -30,7 +30,8 @@ Routes (JSON unless noted, everything under /api/v1):
 
 Changes from follower computers (see incoming; each names the version it was made on, expect=<sha256>, and
 is refused with 409 {"error", "current"} when the file here changed since: the device merges first):
-  GET    /tags/<path>?root=     the song's tags, lyrics and cover checksum, for a 3-way merge
+  GET    /tags/<path>?root=     the song's tags, lyrics and cover checksum, for a 3-way merge, with its sha256
+                                 and audio fingerprint (only=hash: just those two)
   PUT    /head/<path>?root=&expect=          new tags, cover and lyrics: the file's new head (binary body)
   POST   /move                  {root, from, to, sha256}: move or rename a file
   PUT    /files/<path>?root=&expect=&sha256= a whole file: an Opus copy, .lrc, playlist, or replaced song
@@ -633,7 +634,10 @@ class _Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "No such file")
         hashes = self.sync.hashes
         sha = hashes.get(path) if hashes else ""
-        self._json({"tags": song_tags(path), "sha256": sha, "audio": hashes.known_audio(path) if hashes else ""})
+        res = {"sha256": sha, "audio": hashes.known_audio(path) if hashes else ""}
+        if query.get("only") != "hash":
+            res["tags"] = song_tags(path)
+        self._json(res)
 
     def _head_put(self, device, rest, query):
         s = self.sync.settings

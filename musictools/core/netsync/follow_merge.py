@@ -49,6 +49,7 @@ class MergeMixin:
         self.pending = set()       # (root, path) of changes here not sent yet: the mirror leaves them alone
         self._unsent = {}
         self._remote_paths = {}    # root: the main PC's paths, as the last manifest listed them
+        self._remote_hashes = {}   # root: {path: (size, mtime, sha256, audio)} asked for during the merge
 
     def _save_tags(self):
         tmp = self._tags_path.with_name(self._tags_path.name + ".tmp")
@@ -96,17 +97,21 @@ class MergeMixin:
         out = {}
         paths = {f["path"] for f in files}
         gone = any(rel not in paths for rel in base)      # something moved there, maybe: match it by its audio
+        known = self._remote_hashes.setdefault(root, {})
         for f in files:
             r = _rec_of(base.get(f["path"]))
             sha, audio = f.get("sha256", ""), f.get("audio", "")
-            if not sha and r[2] and (f["size"], f["mtime"]) == r[:2]:
-                sha, audio = r[2], r[3]
-            elif not sha and (r[2] or gone):
+            if not sha and (r[2] or gone):
+                # Not hashed there since it last changed: maybe edited in the same second (same size and time to
+                # the second as at the last sync). Ask for its checksum.
                 try:
-                    got = client.tags(f["path"], root)
+                    got = client.tags(f["path"], root, only_hash=True)
                     sha, audio = got.get("sha256", ""), got.get("audio", "")
                 except (SyncError, OSError):
-                    pass
+                    if (f["size"], f["mtime"]) == r[:2]:
+                        sha, audio = r[2], r[3]
+                if sha:
+                    known[f["path"]] = (f["size"], f["mtime"], sha, audio)
             out[f["path"]] = {"size": f["size"], "mtime": f["mtime"], "sha": sha, "audio": audio}
         return out
 

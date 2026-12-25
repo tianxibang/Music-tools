@@ -201,9 +201,10 @@ class Client:
 
     # --- merging a follower's changes (see incoming): a SyncError with .stale means "changed there, merge first"
 
-    def tags(self, rel, root="library"):
-        """{"tags": the song's tags, lyrics and cover checksum, "sha256"}."""
-        return self.request("GET", f"tags/{quote(rel)}?{urlencode({'root': root})}")
+    def tags(self, rel, root="library", only_hash=False):
+        """{"tags": the song's tags, lyrics and cover checksum, "sha256", "audio"}; only_hash: without tags."""
+        q = {"root": root, **({"only": "hash"} if only_hash else {})}
+        return self.request("GET", f"tags/{quote(rel)}?{urlencode(q)}")
 
     def push_head(self, rel, head, expect, root="library"):
         """New tags/cover/lyrics for a file: its new head bytes. Returns {sha256, size, mtime, changed}."""

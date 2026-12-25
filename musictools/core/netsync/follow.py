@@ -149,6 +149,10 @@ class Follower(MergeMixin):
         for root in ROOTS[self.settings["follow_get"]]:
             files = client.manifest(root)
             self._remote_paths[root] = {f["path"] for f in files}
+            for f in files:     # checksums the merge asked for, of files not hashed there yet
+                k = self._remote_hashes.get(root, {}).get(f["path"])
+                if not f.get("sha256") and k and k[:2] == (f["size"], f["mtime"]):
+                    f["sha256"], f["audio"] = k[2], k[3]
             local = Path(self._local(root))
             if not files:
                 ctx.log(f"The main PC's {_NAMES[root].lower()} is empty: "
@@ -279,6 +283,7 @@ class Follower(MergeMixin):
         sent = {}
         if send is None:
             send = self.settings["follow_send_auto"]
+        self._remote_hashes = {}
         merged = self.merge(ctx, client, send)
         if merged is None and send:          # an older main PC: tag edits go the old way
             sent = self.send(ctx, client)
