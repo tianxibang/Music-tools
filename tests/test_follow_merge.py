@@ -154,3 +154,14 @@ def test_songs_converted_or_imported_here_go_to_the_main_pc(two, tmp_path):
     assert (main.opus / "Extra.opus").exists()
     assert (main.opus / "Band-Two.opus").stat().st_mtime_ns == before
     assert new.exists()
+
+
+def test_an_edit_in_the_same_second_as_the_sync_is_still_seen(two):
+    import os
+    main, laptop, f, server = two
+    song = laptop.library / "Band-One.flac"
+    size, mtime = f.state["synced"]["library"]["Band-One.flac"][:2]
+    tags.write_tags(song, {"title": "Uno"})                       # FLAC padding: often the same size
+    os.utime(song, ns=(mtime * 10**9 + 400_000_000,) * 2)          # and within the same second
+    f.sync(Context(), send=True)
+    assert title(main.library / "Band-One.flac") == "Uno"

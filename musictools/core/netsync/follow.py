@@ -188,6 +188,10 @@ class Follower(MergeMixin):
                         sha, audio = audiofile.hashes(dest, ctx.check)
                         self.check["checked"] += 1
                     if not f.get("sha256") or sha == f["sha256"]:
+                        if sha and st.st_mtime_ns != f["mtime"] * 1_000_000_000:
+                            # the same file with another time (e.g. copied over by hand): take the main PC's
+                            # time, so later syncs see it's unchanged without reading it again
+                            os.utime(dest, (f["mtime"], f["mtime"]))
                         synced[f["path"]] = [f["size"], f["mtime"], sha, audio, time.time() if sha else 0]
                         continue
                     if rec[:2] == (f["size"], f["mtime"]) and rec[2] in ("", f["sha256"]):    # unchanged there

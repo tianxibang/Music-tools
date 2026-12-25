@@ -82,7 +82,7 @@ class MergeMixin:
             rel = rel.as_posix()
             st = p.stat()
             r = _rec_of(base.get(rel))
-            if r[2] and st.st_size == r[0] and int(st.st_mtime) == r[1]:
+            if r[2] and _unchanged(st, r):
                 out[rel] = {"size": r[0], "mtime": r[1], "sha": r[2], "audio": r[3]}
             else:
                 ctx.check()
@@ -269,7 +269,7 @@ class MergeMixin:
             st = p.stat()
         except OSError:
             return False
-        return st.st_size == r[0] and int(st.st_mtime) == r[1]
+        return _unchanged(st, r)
 
     def _local_tags(self, root, rel):
         p = Path(self._local(root)) / rel
@@ -508,7 +508,7 @@ class MergeMixin:
                     v[3] = audiofile.hashes(local / rel)[1]
                 if rel not in self.base_tags[root] and (root, rel) not in self.pending:
                     r, p = _rec_of(v), local / rel
-                    if p.is_file() and p.stat().st_size == r[0] and int(p.stat().st_mtime) == r[1]:
+                    if p.is_file() and _unchanged(p.stat(), r):
                         self._remember_tags(root, rel, p)
         for root in self._merge_roots():
             local = Path(self._local(root))
@@ -592,6 +592,12 @@ class MergeMixin:
         except SyncError as e:
             if e.status != 404:
                 raise
+
+
+def _unchanged(st, r):
+    """Whether a file is as the last sync left it: the main PC's size and its time to the second. Synced copies
+    get that time exactly (a whole second), so an edit made in the same second still counts as a change."""
+    return st.st_size == r[0] and st.st_mtime_ns == r[1] * 1_000_000_000
 
 
 def _rec_of(v):
