@@ -35,6 +35,9 @@ def _where(root, rel):
     return rel if root == "library" else f"Opus export: {rel}"
 
 
+AUTO_SYNC = "Automatic sync"
+
+
 class PairMainDialog(QDialog):
     """Find the main PC on the network (or type its address) and pair with the code it shows."""
 
@@ -195,6 +198,8 @@ class FollowerPanel(Page):
         self.log.view.setMaximumHeight(220)
         self.add(self.log)
 
+        self._paused_until = 0                    # a cancelled automatic sync waits a whole interval
+        self.jobs.finished.connect(self._job_finished)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(60_000)
@@ -376,9 +381,14 @@ class FollowerPanel(Page):
                 == QMessageBox.Yes:
             self.bg.run(self.follower.unpair, lambda _: (self.refresh(), self.win.apply_role()))
 
+    def _job_finished(self, name, outcome, _):
+        # without this the timer would start it again within a minute, as if Cancel did nothing
+        if outcome == "cancelled" and name == AUTO_SYNC:
+            self._paused_until = time.time() + SETTINGS["follow_interval"] * 60
+
     def _tick(self):
         last = (self.follower.state.get("last") or {}).get("time", 0)
-        due = time.time() - last >= SETTINGS["follow_interval"] * 60
+        due = time.time() - last >= SETTINGS["follow_interval"] * 60 and time.time() >= self._paused_until
         if SETTINGS["role"] == "follower" and SETTINGS["follow_auto"] and self.follower.main and due \
                 and not self.jobs.busy:
             self.sync(manual=False)
@@ -391,7 +401,7 @@ class FollowerPanel(Page):
             self.store.reload()
             self.refresh()
 
-        self.jobs.start("Checking every file" if full else "Syncing with the main PC" if manual else "Automatic sync",
+        self.jobs.start("Checking every file" if full else "Syncing with the main PC" if manual else AUTO_SYNC,
                         job, log=self.log, on_done=done)
 
     def send(self):

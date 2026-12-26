@@ -91,7 +91,7 @@ class MergeMixin:
                 out[rel] = {"size": st.st_size, "mtime": int(st.st_mtime), "sha": sha, "audio": audio}
         return out
 
-    def _remote_view(self, client, root, files):
+    def _remote_view(self, client, root, files, check=None):
         """The main PC's files. A changed file it hasn't hashed yet: ask for its checksums."""
         base = self.state["synced"][root]
         out = {}
@@ -102,6 +102,8 @@ class MergeMixin:
             r = _rec_of(base.get(f["path"]))
             sha, audio = f.get("sha256", ""), f.get("audio", "")
             if not sha and (r[2] or gone):
+                if check:
+                    check()
                 # Not hashed there since it last changed: maybe edited in the same second (same size and time to
                 # the second as at the last sync). Ask for its checksum.
                 try:
@@ -149,7 +151,7 @@ class MergeMixin:
                     continue
                 base = self._base_view(root)
                 local = diff(base, self._local_view(ctx, root))
-                remote = diff(base, self._remote_view(client, root, files))
+                remote = diff(base, self._remote_view(client, root, files, ctx.check))
                 local, remote, forced = self._apply_decisions(root, local, remote, derived)
                 p = plan(local, remote, lambda k, r=root: self.base_tags[r].get(k),
                          lambda k, r=root: self._local_tags(r, k),
@@ -498,7 +500,7 @@ class MergeMixin:
                 self.base_tags[root].pop(rel, None)
                 self._note("delete", root, rel, "done")
 
-    def after_mirror(self):
+    def after_mirror(self, check=None):
         """Decisions to take the main PC's version are done once its copy is here."""
         keep = []
         for key in self.state["take_main"]:
@@ -512,7 +514,7 @@ class MergeMixin:
             for rel, v in self.state["synced"][root].items():
                 if len(v) >= 4 and v[2] and not v[3] and (root, rel) not in self.pending \
                         and str(rel).lower().endswith(audiofile.TAGGED) and self._as_synced(root, rel):
-                    v[3] = audiofile.hashes(local / rel)[1]
+                    v[3] = audiofile.hashes(local / rel, check)[1]
                 if rel not in self.base_tags[root] and (root, rel) not in self.pending:
                     r, p = _rec_of(v), local / rel
                     if p.is_file() and _unchanged(p.stat(), r):

@@ -353,7 +353,7 @@ class Follower(MergeMixin):
             if removals:
                 remove_empty_dirs(self._local(root))
         self.state["last"] = {"time": time.time(), "got": got, "tags": tagged, "removed": removed, **sent}
-        self.after_mirror()
+        self.after_mirror(ctx.check)
         try:
             self.share_log(client)
         except (OSError, SyncError) as e:
