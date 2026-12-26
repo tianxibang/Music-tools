@@ -26,6 +26,7 @@ MODES = {
         "TEXT": "#eceef2", "MUTED": "#9aa1ae", "FAINT": "#737b8a",
         "OK": "#34d399", "WARN": "#fbbf24", "ERR": "#f87171",
         "HOVER": "rgba(255, 255, 255, 0.05)", "SCRIM": "rgba(5, 6, 8, 0.62)",
+        "WARN_SOFT": "rgba(251, 191, 36, 0.13)", "ERR_SOFT": "rgba(248, 113, 113, 0.13)",
     },
     "light": {
         "BG": "#f5f6f8", "SIDEBAR": "#eceef2", "CARD": "#ffffff", "RAISED": "#eceef1", "INPUT": "#eceef1",
@@ -34,6 +35,7 @@ MODES = {
         "TEXT": "#15171c", "MUTED": "#596070", "FAINT": "#7b8291",
         "OK": "#0d7f57", "WARN": "#94590a", "ERR": "#c62828",
         "HOVER": "rgba(0, 0, 0, 0.045)", "SCRIM": "rgba(20, 22, 28, 0.38)",
+        "WARN_SOFT": "rgba(148, 89, 10, 0.10)", "ERR_SOFT": "rgba(198, 40, 40, 0.09)",
     },
 }
 
@@ -383,4 +385,32 @@ QStatusBar {{ background: {SIDEBAR}; color: {MUTED}; }}
 #paletteList {{ background: transparent; border-radius: 0; }}
 #paletteList::item {{ padding: 2px 8px; border-radius: 10px; }}
 #paletteList::item:selected {{ background: {ACCENT_SOFT}; }}
+
+/* ---- Home ---- */
+#homeHello {{ font-size: {SIZE['title']}pt; font-weight: 700; }}
+#homeSection {{ font-size: {SIZE['heading'] - 1}pt; font-weight: 650; }}
+#homeHeading {{ font-weight: 650; }}
+QPushButton#stat {{ background: transparent; border-radius: 12px; padding: 0; text-align: left; }}
+QPushButton#stat:hover {{ background: {HOVER}; }}
+QPushButton#stat:focus {{ border: 2px solid {ACCENT_HI}; }}
+#statBig {{ font-size: 17pt; font-weight: 700; background: transparent; }}
+#statCaption {{ color: {MUTED}; font-size: {SIZE['small']}pt; background: transparent; }}
+#glanceName {{ color: {MUTED}; font-size: {SIZE['small']}pt; }}
+#glancePct {{ font-size: {SIZE['small']}pt; font-weight: 650; }}
+#glancePct[full="true"] {{ color: {OK}; }}
+#glanceFact {{ font-size: {SIZE['small']}pt; }}
+#attnTitle {{ font-weight: 650; }}
+#tone_warn {{ background: {WARN_SOFT}; border-radius: 11px; }}
+#tone_err {{ background: {ERR_SOFT}; border-radius: 11px; }}
+#tone_accent {{ background: {ACCENT_SOFT}; border-radius: 11px; }}
+#okText {{ color: {OK}; font-weight: 600; }}
+#warnText {{ color: {WARN}; }}
+#dialogTitle {{ font-size: {SIZE['heading']}pt; font-weight: 700; }}
+QPushButton#choice {{ background: {CARD}; border: 2px solid {BORDER}; border-radius: 16px; padding: 0; text-align: left; }}
+QPushButton#choice:hover {{ border-color: {ACCENT_HI}; }}
+QPushButton#choice:focus {{ border: 2px solid {ACCENT_HI}; }}
+#choiceValue {{ font-size: {SIZE['heading'] - 1}pt; font-weight: 600; background: transparent; }}
+#choiceAction {{ color: {ACCENT_HI}; font-weight: 600; background: transparent; }}
+QPushButton[kind="link"] {{ background: transparent; color: {ACCENT_HI}; padding: 2px 4px; font-weight: 600; }}
+QPushButton[kind="link"]:hover {{ text-decoration: underline; }}
 """

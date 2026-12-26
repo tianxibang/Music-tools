@@ -130,3 +130,63 @@ def test_cancel_says_stopping_at_once_and_ends_the_job(window, qapp):
     assert window.jobs.start("Again", lambda ctx: None)       # the button is ready for the next job
     assert wait(qapp, lambda: not window.jobs.busy)
     assert bar.cancel.text() == "Cancel"
+
+
+def test_home_shows_the_library_and_what_needs_you(window, qapp, monkeypatch):
+    from pathlib import Path
+
+    from musictools.core.tags import Track
+    from musictools.ui.pages.home import HomePage, greeting
+    home = window.page(HomePage)
+    assert window.stack.currentWidget() is home and window.sidebar.buttons[window.pages.index(home)].isChecked()
+    tracks = [Track(path=Path(f"/lib/{n}.flac"), mtime=time.time(), size=10, duration=60,
+                    tags={"title": n, "artist": "A", "album": "X"}, has_art=n != "b") for n in "abc"]
+    monkeypatch.setattr(window.store, "tracks", tracks)
+    from musictools.core.overview import summarize
+    home._show((summarize(tracks, {t.path: t.mtime for t in tracks}, [tracks[0].path]), None, [tracks[0].path], {}))
+    assert home.stats["songs"][0].text() == "3" and "this week" in home.stats["songs"][1].text()
+    assert set(home.cards) == {"copies", "covers"}
+    assert window.sidebar.buttons[window.pages.index(home)].badge == "2"
+    assert "1 song without a cover" in home.cards["covers"].title.text()
+    assert home.recent.tracks[0].title in "abc" and home.recent.tiles
+    home._mark("covers", "Looking them up")
+    assert all(b.isHidden() for b in home.cards["covers"].buttons)
+    assert greeting(8) == "Good morning" and greeting(20) == "Good evening"
+    home.resize(900, 700)
+    home._lay_out(False)
+    assert home.numbers.parentWidget() is not None and home.below_head.indexOf(home.numbers) == 0
+    home._lay_out(True)
+    assert home.below_head.indexOf(home.numbers) == -1
+
+
+def test_a_cancelled_automatic_sync_isnt_started_again_at_once(window, monkeypatch):
+    from musictools.ui.pages.phone import PhonePage
+    panel = window.page(PhonePage).follower_panel
+    started = []
+    monkeypatch.setattr(panel, "sync", lambda manual, full=False: started.append(manual))
+    monkeypatch.setitem(SETTINGS, "role", "follower")
+    monkeypatch.setitem(SETTINGS, "follow_auto", True)
+    monkeypatch.setattr(type(panel.follower), "main", property(lambda self: {"name": "Main"}))
+    panel.follower.state["last"] = {}
+    panel._tick()
+    assert started == [False]                                  # overdue: it starts
+    window.jobs.finished.emit("Automatic sync", "cancelled", "")
+    panel._tick()
+    assert started == [False]                                  # cancelled: it waits a whole interval
+    panel._paused_until = 0
+    panel._tick()
+    assert started == [False, False]
+
+
+def test_home_starts_the_pipeline(window, qapp, monkeypatch):
+    from musictools.ui.pages.dashboard import DashboardPage
+    from musictools.ui.pages.home import HomePage
+    ran = []
+    monkeypatch.setattr(window.page(DashboardPage), "run_pipeline", lambda: ran.append(1))
+    home = window.page(HomePage)
+    assert "Convert" in home.update_btn.toolTip()
+    home.update_btn.click()
+    assert ran == [1]
+    assert window.jobs.start("Something", lambda ctx: time.sleep(0.3))
+    assert not home.update_btn.isEnabled()
+    assert wait(qapp, lambda: not window.jobs.busy) and wait(qapp, lambda: home.update_btn.isEnabled())

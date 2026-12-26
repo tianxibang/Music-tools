@@ -161,9 +161,9 @@ class MainWindow(QMainWindow):
         from ..core.netsync.follow import Follower
         self.follower = Follower(SETTINGS)
 
-        from .pages import (convert, dashboard, enhance, health, importer, lyrics, organize, phone, playlists,
-                            settings, tags)
-        self.pages = [dashboard.DashboardPage(self), convert.ConvertPage(self), importer.ImportPage(self),
+        from .pages import (convert, dashboard, enhance, health, home, importer, lyrics, organize, phone,
+                            playlists, settings, tags)
+        self.pages = [home.HomePage(self), dashboard.DashboardPage(self), convert.ConvertPage(self), importer.ImportPage(self),
                       phone.PhonePage(self), tags.TagsPage(self), lyrics.LyricsPage(self), health.HealthPage(self),
                       enhance.EnhancePage(self), playlists.PlaylistsPage(self), organize.OrganizePage(self),
                       settings.SettingsPage(self)]
@@ -221,10 +221,10 @@ class MainWindow(QMainWindow):
 
     # Until the pages are rebuilt for 4.4 the sidebar groups today's pages by what they're for; the tools in
     # "Tools" become automatic upkeep (and actions in the Library) later.
-    NAV = [(None, ["DashboardPage"]),
+    NAV = [(None, ["HomePage"]),
            ("Library", ["TagsPage", "LyricsPage", "PlaylistsPage", "HealthPage", "OrganizePage"]),
            ("Devices", ["PhonePage"]),
-           ("Tools", ["ImportPage", "ConvertPage", "EnhancePage"])]
+           ("Tools", ["ImportPage", "ConvertPage", "EnhancePage", "DashboardPage"])]
 
     def _sidebar(self):
         index = {type(p).__name__: i for i, p in enumerate(self.pages)}
@@ -364,7 +364,6 @@ class MainWindow(QMainWindow):
             self.watch_status = f"Processed {plural(len(pending), 'new file')} at {time.strftime('%H:%M')}"
             self._watch_changed()
             self.store.reload()
-            dash.refresh()
 
         self.jobs.start("Auto-convert", pipeline.run, SETTINGS, steps, log=dash.log, on_done=done)
 

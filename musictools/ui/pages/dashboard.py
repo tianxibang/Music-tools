@@ -22,9 +22,11 @@ def _folder_size(folder):
 
 
 class DashboardPage(Page):
-    title = "Dashboard"
-    subtitle = "Your library at a glance, and one button to bring everything up to date."
-    icon = "dashboard"
+    # Until automatic upkeep replaces it (4.4), the old dashboard keeps the pipeline and the watch folder;
+    # the numbers and devices are on Home now
+    title = "Upkeep"
+    subtitle = "Bring everything up to date in one go, and watch the library for new music."
+    icon = "sparkle"
 
     def __init__(self, win):
         super().__init__(win)
@@ -41,6 +43,8 @@ class DashboardPage(Page):
         for i, card in enumerate(self.stats.values()):
             grid.addWidget(card, i // 3, i % 3)
         self.add(grid)
+        for card in self.stats.values():
+            card.hide()
 
         # phone + watcher
         self.phone = Card("Devices", icon="phone")
@@ -70,6 +74,7 @@ class DashboardPage(Page):
         watch.add(self.watch_label)
         self.watch_card = watch
         self.add(hbox(self.phone, watch, spacing=14))
+        self.phone.hide()
 
         # pipeline
         card = self.pipeline_card = Card("One-click pipeline", "Runs the selected steps in order. Only new or "
