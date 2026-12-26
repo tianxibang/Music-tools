@@ -16,6 +16,18 @@ from urllib.parse import quote, urlencode
 from .security import cert_fingerprint, client_proof, server_proof
 
 
+
+class _Checked:
+    """A file being sent that calls check() before every block, so a cancelled job stops mid-upload."""
+
+    def __init__(self, f, check):
+        self.f, self.check = f, check
+
+    def read(self, n=-1):
+        if self.check:
+            self.check()
+        return self.f.read(n)
+
 class SyncError(Exception):
     """status: the HTTP status (0 when the problem is on this side). data: the server's answer, e.g. "current",
     the file's checksum on the main PC when a change was refused because it changed there (409)."""
@@ -92,9 +104,10 @@ class Client:
     def manifest(self, root="opus"):
         return self.request("GET", f"manifest?{urlencode({'root': root})}")["files"]
 
-    def download(self, rel, dest, size=None, mtime=None, root="opus", progress=None, sha256=None):
+    def download(self, rel, dest, size=None, mtime=None, root="opus", progress=None, sha256=None, check=None):
         """Stream a file to dest via a temp file; checks the size and the checksum (the one the PC sends with
-        the file, or sha256 from the manifest) and sets the PC's modification time. Returns the SHA-256."""
+        the file, or sha256 from the manifest) and sets the PC's modification time. Returns the SHA-256.
+        check() is called after every megabyte: it raises to stop (the partial file is removed)."""
         conn, _ = self._connect(timeout=120)
         tmp = dest.with_name(f".{dest.name}.part")
         try:
@@ -120,6 +133,8 @@ class Client:
                     got += len(chunk)
                     if progress:
                         progress(got)
+                    if check:
+                        check()
             if size is not None and got != size:
                 raise SyncError(0, f"Download of {rel} was incomplete")
             if expected and h.hexdigest() != expected:
@@ -134,15 +149,15 @@ class Client:
             if tmp.exists():
                 tmp.unlink()
 
-    def upload(self, path):
-        """Send a music file to the PC's inbox, streamed from disk."""
+    def upload(self, path, check=None):
+        """Send a music file to the PC's inbox, streamed from disk (check() as for download)."""
         h = hashlib.sha256()
         with open(path, "rb") as f:
             while chunk := f.read(1 << 20):
                 h.update(chunk)
         q = urlencode({"name": path.name, "sha256": h.hexdigest()})
         with open(path, "rb") as f:
-            return self.request("PUT", f"inbox?{q}", body=f, headers={
+            return self.request("PUT", f"inbox?{q}", body=_Checked(f, check), headers={
                 "Content-Type": "application/octet-stream", "Content-Length": str(path.stat().st_size)})
 
     def edit_tags(self, rel, changes, root="library", force=False):
@@ -215,15 +230,15 @@ class Client:
     def move(self, src, dst, expect, root="library"):
         return self.request("POST", "move", {"root": root, "from": src, "to": dst, "sha256": expect})
 
-    def put_file(self, rel, path, expect="", root="opus"):
-        """A whole file; expect is the version it replaces ("" when it's new)."""
+    def put_file(self, rel, path, expect="", root="opus", check=None):
+        """A whole file; expect is the version it replaces ("" when it's new). check() as for download."""
         h = hashlib.sha256()
         with open(path, "rb") as f:
             while chunk := f.read(1 << 20):
                 h.update(chunk)
         q = urlencode({"root": root, "expect": expect, "sha256": h.hexdigest()})
         with open(path, "rb") as f:
-            return self.request("PUT", f"files/{quote(rel)}?{q}", body=f, headers={
+            return self.request("PUT", f"files/{quote(rel)}?{q}", body=_Checked(f, check), headers={
                 "Content-Type": "application/octet-stream", "Content-Length": str(os.path.getsize(path))})
 
     def request_delete(self, rel, expect, root="library"):

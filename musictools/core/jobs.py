@@ -60,6 +60,8 @@ class Context:
                              creationflags=NO_WINDOW, **kw)
         with self._lock:
             self._procs.add(p)
+        if self.cancelled:          # cancelled while it was starting: cancel() didn't see it yet
+            p.kill()
         try:
             out, err = p.communicate()
         finally:

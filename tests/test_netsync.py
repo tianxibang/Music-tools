@@ -1,5 +1,6 @@
 """Sync server: pairing and its security checks, the manifest, downloads and the phone inbox round trip."""
 
+import os
 import hashlib
 import secrets
 import shutil
@@ -376,3 +377,41 @@ def test_main_pc_warns_about_its_devices(env):
     assert server.warnings() == [(c.device_id, "Test phone hasn't synced for 9 days")]
     server.settings["device_stale_days"] = 0
     assert server.warnings() == []
+
+
+def test_cancelling_stops_a_download_and_an_upload_midway(env):
+    from musictools.core.jobs import Cancelled, Context
+    server, tmp = env
+    big = tmp / "opus" / "Artist" / "Big.opus"
+    big.write_bytes(os.urandom(5 << 20))              # 5 MB: read in 1 MB blocks
+    c = paired(server)
+    ctx = Context()
+    calls = []
+
+    def check():
+        calls.append(1)
+        if len(calls) == 2:
+            ctx.cancel()
+        ctx.check()
+
+    dest = tmp / "got" / "Big.opus"
+    with pytest.raises(Cancelled):
+        c.download("Artist/Big.opus", dest, big.stat().st_size, check=check)
+    assert len(calls) == 2 and not dest.exists() and not list((tmp / "got").glob(".*part"))
+
+    ctx = Context()
+    ctx.cancel()
+    with pytest.raises(Cancelled):
+        c.upload(big, check=ctx.check)
+    assert not list((tmp / "lib").rglob("Big.opus"))
+
+
+def test_a_tool_started_while_cancelling_is_stopped():
+    import sys
+    import time
+    from musictools.core.jobs import Context
+    ctx = Context()
+    ctx.cancel()                                      # cancel() ran before the tool was started
+    start = time.time()
+    code, _, _ = ctx.popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    assert code != 0 and time.time() - start < 10

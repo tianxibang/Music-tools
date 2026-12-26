@@ -323,7 +323,7 @@ class Follower(MergeMixin):
                     ctx.log(f"  ↓ {f['path']} ({why})")
                     try:
                         sha = client.download(f["path"], dest, f["size"], f["mtime"], root=root,
-                                              sha256=f.get("sha256"))
+                                              sha256=f.get("sha256"), check=ctx.check)
                     except (OSError, SyncError) as e:
                         ctx.log(f"  couldn't download {f['path']}: {e}", "error")
                         if damaged or new:
@@ -456,9 +456,10 @@ class Follower(MergeMixin):
             ctx.check()
             ctx.progress(i, len(files), f"Sending {p.name}")
             try:
-                item = client.upload(p)
+                item = client.upload(p, check=ctx.check)
                 end = time.time() + 600
                 while item["state"] not in ("ready", "duplicate", "failed") and time.time() < end:
+                    ctx.check()
                     time.sleep(1)
                     item = client.inbox(item["id"])
                 if item["state"] == "failed":

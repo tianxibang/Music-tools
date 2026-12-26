@@ -328,7 +328,8 @@ class MergeMixin:
             elif ch.kind == "add" and root == "library" and Path(ch.path).suffix.lower() in AUDIO_EXTS:
                 return self._send_new_song(ctx, client, ch)
             else:                                           # an Opus copy made here, .lrc, playlist, new audio
-                res = client.put_file(ch.where, local / ch.where, expect if ch.kind == "replace" else "", root)
+                res = client.put_file(ch.where, local / ch.where, expect if ch.kind == "replace" else "", root,
+                                      check=ctx.check)
                 self._took(root, ch.where, res)
                 ctx.log(f"  ↑ {name}", "ok")
                 detail = ""
@@ -431,9 +432,10 @@ class MergeMixin:
         If it lands somewhere else, the song here moves there too."""
         local = Path(self._local("library"))
         p = local / ch.path
-        item = client.upload(p)
+        item = client.upload(p, check=ctx.check)
         end = time.time() + 600
         while item["state"] not in ("ready", "duplicate", "failed") and time.time() < end:
+            ctx.check()
             time.sleep(1)
             item = client.inbox(item["id"])
         if item["state"] == "failed":
