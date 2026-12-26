@@ -161,10 +161,10 @@ class MainWindow(QMainWindow):
         from ..core.netsync.follow import Follower
         self.follower = Follower(SETTINGS)
 
-        from .pages import (convert, dashboard, enhance, health, home, importer, lyrics, organize, phone,
-                            playlists, settings, tags)
+        from .pages import (convert, dashboard, enhance, health, home, importer, library, lyrics, organize, phone,
+                            playlists, settings)
         self.pages = [home.HomePage(self), dashboard.DashboardPage(self), convert.ConvertPage(self), importer.ImportPage(self),
-                      phone.PhonePage(self), tags.TagsPage(self), lyrics.LyricsPage(self), health.HealthPage(self),
+                      phone.PhonePage(self), library.LibraryPage(self), lyrics.LyricsPage(self), health.HealthPage(self),
                       enhance.EnhancePage(self), playlists.PlaylistsPage(self), organize.OrganizePage(self),
                       settings.SettingsPage(self)]
 
@@ -222,7 +222,7 @@ class MainWindow(QMainWindow):
     # Until the pages are rebuilt for 4.4 the sidebar groups today's pages by what they're for; the tools in
     # "Tools" become automatic upkeep (and actions in the Library) later.
     NAV = [(None, ["HomePage"]),
-           ("Library", ["TagsPage", "LyricsPage", "PlaylistsPage", "HealthPage", "OrganizePage"]),
+           ("Library", ["LibraryPage", "LyricsPage", "PlaylistsPage", "HealthPage", "OrganizePage"]),
            ("Devices", ["PhonePage"]),
            ("Tools", ["ImportPage", "ConvertPage", "EnhancePage", "DashboardPage"])]
 
@@ -264,7 +264,7 @@ class MainWindow(QMainWindow):
         from .pages.health import HealthPage
         from .pages.lyrics import LyricsPage
         from .pages.settings import SettingsPage
-        from .pages.tags import TagsPage
+        from .pages.library import LibraryPage
         out = []
         for idx in self._nav_order:
             p = self.pages[idx]
@@ -291,7 +291,7 @@ class MainWindow(QMainWindow):
                     "hint": "Ctrl B", "keywords": "sidebar", "run": self.sidebar.toggle})
         for t in self.store.tracks:
             out.append({"group": "Songs", "title": t.title, "hint": t.artist, "icon": "music",
-                        "keywords": t.tag("album"), "run": lambda path=t.path: self.go(TagsPage).select_path(path)})
+                        "keywords": t.tag("album"), "run": lambda path=t.path: self.go(LibraryPage).select_path(path)})
         return out
 
     def set_appearance(self, **values):

@@ -413,4 +413,25 @@ QPushButton#choice:focus {{ border: 2px solid {ACCENT_HI}; }}
 #choiceAction {{ color: {ACCENT_HI}; font-weight: 600; background: transparent; }}
 QPushButton[kind="link"] {{ background: transparent; color: {ACCENT_HI}; padding: 2px 4px; font-weight: 600; }}
 QPushButton[kind="link"]:hover {{ text-decoration: underline; }}
+
+/* ---- Library ---- */
+QPushButton[kind="chip"] {{ background: {CARD}; color: {MUTED}; border-radius: 14px; padding: 5px 14px; min-height: 18px; font-weight: 600; }}
+QPushButton[kind="chip"]:hover {{ color: {TEXT}; background: {RAISED}; }}
+QPushButton[kind="chip"]:checked {{ background: {TEXT}; color: {BG}; }}
+QPushButton[kind="chip"]:focus {{ padding: 3px 12px; }}
+QPushButton[kind="chipOn"] {{ background: {ACCENT_SOFT}; color: {ACCENT_SOFT_TEXT}; border-radius: 14px; padding: 5px 14px; min-height: 18px; font-weight: 600; }}
+QTableView#songList {{ background: transparent; border: none; selection-background-color: transparent; }}
+QTableView#songList QHeaderView::section {{ background: transparent; color: {MUTED}; border: none; padding: 4px 12px; font-size: {SIZE['small']}pt; font-weight: 600; }}
+#sidePanel {{ background: {CARD}; border-radius: 18px; }}
+#panelPage {{ background: transparent; }}
+#panelTitle {{ font-size: {SIZE['heading']}pt; font-weight: 700; }}
+#panelHeading {{ font-weight: 600; }}
+#segmented {{ background: {BG}; border-radius: 11px; }}
+QPushButton#segment {{ background: transparent; color: {MUTED}; border-radius: 9px; padding: 6px 4px; font-weight: 600; }}
+QPushButton#segment:hover {{ color: {TEXT}; }}
+QPushButton#segment:checked {{ background: {RAISED}; color: {TEXT}; }}
+QPushButton#segment:focus {{ padding: 4px 2px; }}
+#infoBox {{ background: {RAISED}; border-radius: 14px; }}
+#infoBox QLabel {{ background: transparent; }}
+QPlainTextEdit#lyricsPreview {{ background: {RAISED}; border: none; border-radius: 14px; padding: 10px; }}
 """

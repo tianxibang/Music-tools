@@ -263,8 +263,8 @@ class HealthPage(Page):
     def open_in_tags(self):
         path = self._current_path(Qt.UserRole + 1)      # an Opus copy opens its source
         if path:
-            from .tags import TagsPage
-            self.win.go(TagsPage).select_path(path)
+            from .library import LibraryPage
+            self.win.go(LibraryPage).select_path(path)
 
     def show_in_folder(self):
         path = self._current_path()

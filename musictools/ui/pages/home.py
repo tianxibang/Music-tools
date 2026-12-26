@@ -872,12 +872,12 @@ class HomePage(Page):
 
     # --- navigation
     def _open_library(self):
-        from .tags import TagsPage
-        self.win.go(TagsPage)
+        from .library import LibraryPage
+        self.win.go(LibraryPage)
 
     def _open_song(self, track):
-        from .tags import TagsPage
-        self.win.go(TagsPage).select_path(track.path)
+        from .library import LibraryPage
+        self.win.go(LibraryPage).select_path(track.path)
 
     def _open_devices(self):
         from .phone import PhonePage

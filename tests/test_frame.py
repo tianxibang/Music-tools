@@ -190,3 +190,91 @@ def test_home_starts_the_pipeline(window, qapp, monkeypatch):
     assert window.jobs.start("Something", lambda ctx: time.sleep(0.3))
     assert not home.update_btn.isEnabled()
     assert wait(qapp, lambda: not window.jobs.busy) and wait(qapp, lambda: home.update_btn.isEnabled())
+
+
+def _library_window(window, qapp, tmp_path, n=3):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg isn't installed")
+    lib = tmp_path / "lib"
+    for i in range(n):
+        p = lib / "Band" / "Record" / f"{i + 1:02} Song {i + 1}.flac"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "sine=frequency=440:duration=1", "-metadata", f"title=Song {i + 1}", "-metadata",
+                        "artist=Band", "-metadata", "album=Record", str(p)], check=True)
+    SETTINGS.update(library=str(lib), opus=str(tmp_path / "opus"))
+    from musictools.ui.pages.library import LibraryPage
+    page = window.go(LibraryPage)
+    assert wait(qapp, lambda: not window.store.loading, timeout=15)   # the scan the window started itself
+    window.store.reload()
+    assert wait(qapp, lambda: len(page.model.tracks) == n, timeout=15)
+    return page, lib
+
+
+def test_library_edits_the_selected_songs(window, qapp, tmp_path):
+    from musictools.core.tags import read_track
+    page, lib = _library_window(window, qapp, tmp_path)
+    first = lib / "Band" / "Record" / "01 Song 1.flac"
+    page.select_path(first)
+    assert [t.path for t in page.panel.tracks] == [first] and page.panel.name.text() == "Song 1"
+    page.panel.fields["genre"].setText("Jazz")
+    page.panel._dirty(page.panel.fields["genre"])
+    assert page.panel.save_btn.isEnabled()
+    page.panel.save_tags()
+    assert read_track(first).tag("genre") == "Jazz"
+    assert not page.panel.save_btn.isEnabled()                 # saved: nothing waiting any more
+
+    # many at once: a field that differs stays as it is, a changed one goes on all of them
+    page.view.selectAll()
+    assert len(page.panel.tracks) == 3 and page.panel.fields["title"].placeholderText() == "(multiple values)"
+    page.panel.fields["album"].setText("Other Record")
+    page.panel._dirty(page.panel.fields["album"])
+    page.panel.save_tags()
+    tracks = [read_track(p) for p in sorted(lib.rglob("*.flac"))]
+    assert {t.album for t in tracks} == {"Other Record"} and [t.title for t in tracks] == ["Song 1", "Song 2", "Song 3"]
+
+
+def test_library_views_and_search(window, qapp, tmp_path):
+    page, lib = _library_window(window, qapp, tmp_path)
+    page.search.setText("song 2")
+    assert page.proxy.rowCount() == 1 and page.count.text() == "1 of 3"
+    page.search.clear()
+    assert wait(qapp, lambda: page.model.pending)              # no phone copies yet: all need attention
+    page.set_view("attention")
+    assert page.proxy.rowCount() == 3 and "3" in page.view_buttons["attention"].text()
+    page.set_view("albums")
+    assert page.groups.model_.rowCount() == 1 and page.count.text() == "1 album"
+    page._group_picked(page.groups.model_.groups[0]["key"])
+    assert page.proxy.rowCount() == 3 and len(page.panel.tracks) == 3 and page.group_chip.isVisibleTo(page)
+    page.group_chip.click()
+    assert page.lists.currentWidget() is page.groups
+
+
+def test_library_lyrics_and_cover(window, qapp, tmp_path, monkeypatch):
+    from musictools.core import lyrics, tags
+    page, lib = _library_window(window, qapp, tmp_path, n=1)
+    song = next(lib.rglob("*.flac"))
+    page.select_path(song)
+    found = [{"artist": "Band", "title": "Song 1", "album": "Record", "duration": 1, "instrumental": False,
+              "synced": "[00:00.50]Hello there\n[00:00.90]Goodbye", "plain": "Hello there\nGoodbye"}]
+    monkeypatch.setattr(lyrics, "search_online", lambda *a, **k: found)
+    page.panel.find_lyrics()
+    assert wait(qapp, lambda: not page.panel.found.isHidden())
+    assert "Synced lyrics found online" in page.panel.found_kind.text()
+    page.panel.use_lyrics()
+    assert "Hello there" in lyrics.load(song)[0] and page.panel.lyrics_state.text().startswith("Synced")
+    assert "[00" not in page.panel.lyrics_text.toPlainText()
+
+    from PySide6.QtCore import QBuffer, QByteArray
+    from PySide6.QtGui import QImage
+    img, data = QImage(40, 40, QImage.Format_RGB32), QByteArray()
+    img.fill(0x7c5cff)
+    buf = QBuffer(data)
+    buf.open(QBuffer.WriteOnly)
+    img.save(buf, "PNG")
+    page.panel._offer_cover(bytes(data), "From test.png")
+    assert not page.panel.use_cover_btn.isHidden()
+    page.panel.save_cover()
+    assert tags.get_picture(song) and page.panel.use_cover_btn.isHidden()
