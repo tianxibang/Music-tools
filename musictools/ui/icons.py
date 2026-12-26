@@ -91,14 +91,84 @@ def icon(name, color, active=None, size=18):
     return ic
 
 
-def app_icon_svg():
+def app_icon_svg(top="#a07bf8", bottom="#6d3be0"):
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">'
             '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
-            '<stop offset="0" stop-color="#a07bf8"/><stop offset="1" stop-color="#6d3be0"/></linearGradient></defs>'
+            f'<stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient></defs>'
             '<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#g)"/>'
             '<g fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">'
             '<path d="M100 178V74l88-16v104"/></g>'
             '<circle cx="78" cy="180" r="24" fill="#fff"/><circle cx="166" cy="164" r="24" fill="#fff"/></svg>')
+
+
+def logo(size=34):
+    """The app mark in the current accent (the window and desktop icon stay violet)."""
+    from . import theme
+    renderer = QSvgRenderer(QByteArray(app_icon_svg(theme.ACCENT_HOVER, theme.ACCENT_LO).encode()))
+    img = QImage(size * 2, size * 2, QImage.Format_ARGB32_Premultiplied)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    renderer.render(p, QRectF(0, 0, img.width(), img.height()))
+    p.end()
+    pm = QPixmap.fromImage(img)
+    pm.setDevicePixelRatio(2.0)
+    return pm
+
+
+# --- icons that follow the theme ---------------------------------------------------------------------
+# An icon names a colour role ("MUTED", "ACCENT_HI"…) instead of a colour; bind() sets it now and again
+# whenever the theme changes, for as long as the widget (or list item, or action) exists.
+_bound = []
+
+
+def color(role):
+    """A role's colour in the current theme; anything else (e.g. '#ffffff') is taken as a colour."""
+    from . import theme
+    return getattr(theme, role) if isinstance(role, str) and role.isupper() and hasattr(theme, role) else role
+
+
+def themed(name, role="MUTED", active=None, size=18):
+    return icon(name, color(role), color(active) if active else None, size)
+
+
+def bind(target, name, role="MUTED", active=None, size=18, as_pixmap=False):
+    """Give a widget, QListWidgetItem or QAction an icon in a colour role, kept up to date."""
+    def put():
+        if as_pixmap:
+            target.setPixmap(pixmap(name, color(role), size))
+        else:
+            target.setIcon(themed(name, role, active, size))
+    put()
+    if not _bound:
+        from . import theme
+        theme._notifier().changed.connect(_refresh)
+    _bound.append((target, put))
+    return target
+
+
+def bind_logo(label, size=34):
+    def put():
+        label.setPixmap(logo(size))
+    put()
+    if not _bound:
+        from . import theme
+        theme._notifier().changed.connect(_refresh)
+    _bound.append((label, put))
+
+
+def _refresh():
+    import shiboken6
+    alive = []
+    for target, put in _bound:
+        try:
+            ok = shiboken6.isValid(target) if isinstance(target, shiboken6.Shiboken.Object) else True
+            if ok:
+                put()
+                alive.append((target, put))
+        except RuntimeError:
+            pass
+    _bound[:] = alive
 
 
 def app_icon():

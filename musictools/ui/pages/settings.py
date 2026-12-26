@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog
 from ...core import update
 from ...core.options import BY_KEY, OPTIONS, SECTIONS
 from ...core.util import APP_NAME, APP_VERSION, DEFAULTS, SETTINGS, find_tool, plural
+from .. import theme
 from ..main_window import Page
 from ..update_dialog import KIND_NAMES, check_now
 from ..widgets import Card, PathPicker, Toggle, button, hbox, label, search_box
@@ -227,6 +228,8 @@ class SettingsPage(Page):
         SETTINGS.save()
         if SETTINGS["library"] != old["library"]:
             self.store.reload()
+        if (SETTINGS["theme"], SETTINGS["accent"]) != (old.get("theme"), old.get("accent")):
+            theme.apply()
         if SETTINGS["watch_interval"] != old["watch_interval"]:
             self.win.watch_timer.setInterval(SETTINGS["watch_interval"] * 1000)
         for page in self.win.findChildren(Page):

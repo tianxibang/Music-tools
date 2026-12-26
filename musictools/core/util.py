@@ -28,6 +28,8 @@ def config_dir():
 
 
 DEFAULTS = {
+    "theme": "system",               # system | dark | light
+    "accent": "violet",              # violet | coral | teal
     "library": str(MUSIC / "lossless_music"),
     "opus": str(MUSIC / "opus_export"),
     "bitrate": 128,

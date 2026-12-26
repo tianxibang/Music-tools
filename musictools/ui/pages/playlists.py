@@ -103,7 +103,7 @@ class PlaylistsPage(Page):
         self.pl_list.blockSignals(True)
         self.pl_list.clear()
         for p in playlists.list_playlists(SETTINGS.library):
-            item = QListWidgetItem(icons.icon("playlist", theme.MUTED), p.stem)
+            item = icons.bind(QListWidgetItem(p.stem), "playlist", "MUTED")
             item.setData(Qt.UserRole, str(p))
             self.pl_list.addItem(item)
             if select and p == select:

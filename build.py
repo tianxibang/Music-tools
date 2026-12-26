@@ -7,6 +7,7 @@ PyInstaller can't cross-compile: run this on Windows to get the .exe, on Linux f
 Optional: put opusenc / ffmpeg / adb binaries in a "bin" folder here and they're bundled next to the app.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,8 @@ def main():
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--name", "MusicTools",
            "--icon", str(icon), "--distpath", str(ROOT / "dist"), "--workpath", str(ROOT / "build"),
            "--specpath", str(ROOT / "build"), "--onefile" if onefile else "--onedir"]
+    # the bundled Inter font (the theme loads it from musictools/ui/fonts)
+    cmd += ["--add-data", f"{ROOT / 'musictools' / 'ui' / 'fonts'}{os.pathsep}musictools/ui/fonts"]
     for mod in EXCLUDES:
         cmd += ["--exclude-module", mod]
     cmd.append(str(ROOT / "launcher.py"))

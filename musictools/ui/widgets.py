@@ -6,7 +6,7 @@ import traceback
 
 from PySide6.QtCore import (QAbstractTableModel, QEasingCurve, QModelIndex, QObject, QPropertyAnimation,
                             QSortFilterProxyModel, Qt, Signal, Property, QSize, QRectF)
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
                                QGraphicsDropShadowEffect, QHeaderView, QTableView, QAbstractItemView)
@@ -157,8 +157,9 @@ def button(text, kind=None, icon=None, tip=None):
     if kind:
         b.setProperty("kind", kind)
     if icon:
-        color = "#ffffff" if kind in ("primary", "big") else theme.TEXT
-        b.setIcon(icons.icon(icon, color))
+        role = {"primary": "ON_ACCENT", "big": "ON_ACCENT", "soft": "ACCENT_SOFT_TEXT", "ghost": "MUTED",
+                "danger": "ERR"}.get(kind, "TEXT")
+        icons.bind(b, icon, role, size=16)
         b.setIconSize(QSize(16, 16))
     if tip:
         b.setToolTip(tip)
@@ -179,7 +180,7 @@ class Card(QFrame):
             head.setSpacing(10)
             if icon:
                 ic = QLabel()
-                ic.setPixmap(icons.pixmap(icon, theme.ACCENT_HI, 18))
+                icons.bind(ic, icon, "ACCENT_HI", size=18, as_pixmap=True)
                 head.addWidget(ic)
             head.addWidget(label(title, "cardTitle"))
             head.addStretch(1)
@@ -205,7 +206,7 @@ class StatCard(QFrame):
         ic.setObjectName("statIcon")
         ic.setFixedSize(40, 40)
         ic.setAlignment(Qt.AlignCenter)
-        ic.setPixmap(icons.pixmap(icon, theme.ACCENT_HI, 20))
+        icons.bind(ic, icon, "ACCENT_HI", size=20, as_pixmap=True)
         lay.addWidget(ic)
         col = QVBoxLayout()
         col.setSpacing(0)
@@ -613,6 +614,6 @@ def search_box(placeholder="Search title, artist, album…"):
     box = QLineEdit()
     box.setPlaceholderText(placeholder)
     box.setClearButtonEnabled(True)
-    box.addAction(icons.icon("search", theme.FAINT), QLineEdit.LeadingPosition)
+    icons.bind(box.addAction(QIcon(), QLineEdit.LeadingPosition), "search", "FAINT")
     box.setMinimumWidth(260)
     return box

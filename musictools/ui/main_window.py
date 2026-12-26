@@ -11,7 +11,7 @@ from ..core import library, pipeline
 from ..core.jobs import EXCLUSIVE
 from ..core.tags import read_track
 from ..core.util import APP_NAME, APP_VERSION, AUDIO_EXTS, SETTINGS, plural
-from . import icons, theme
+from . import icons
 from .widgets import JobManager, PageHeader, label
 
 
@@ -219,7 +219,7 @@ class MainWindow(QMainWindow):
         brand.setContentsMargins(22, 0, 16, 14)
         brand.setSpacing(11)
         logo = QLabel()
-        logo.setPixmap(icons.app_icon().pixmap(34, 34))
+        icons.bind_logo(logo, 34)
         brand.addWidget(logo)
         txt = QVBoxLayout()
         txt.setSpacing(0)
@@ -246,7 +246,7 @@ class MainWindow(QMainWindow):
                 f.setBold(True)
                 sep.setFont(f)
                 self.nav.addItem(sep)
-            item = QListWidgetItem(icons.icon(p.icon, theme.MUTED, theme.ACCENT_HI), p.title)
+            item = icons.bind(QListWidgetItem(p.title), p.icon, "MUTED", "ACCENT_HI")
             item.setData(Qt.UserRole, i)
             item.setSizeHint(QSize(0, 40))
             self.nav.addItem(item)

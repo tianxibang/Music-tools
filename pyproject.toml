@@ -29,3 +29,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["musictools*"]
+
+[tool.setuptools.package-data]
+"musictools.ui" = ["fonts/*.ttf", "fonts/*.txt"]

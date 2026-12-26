@@ -7,6 +7,7 @@ app keeps for itself (the last sync, the paired phone, a skipped update…) aren
 from dataclasses import dataclass, field
 
 SECTIONS = [
+    ("appearance", "Appearance", "image"),
     ("general", "Folders & performance", "folder"),
     ("convert", "Conversion", "convert"),
     ("watch", "Automation", "clock"),
@@ -64,6 +65,13 @@ CODECS = [("mp3", "MP3"), ("aac", "AAC"), ("opus", "Opus"), ("vorbis", "Ogg Vorb
           ("ac3", "AC-3"), ("wma", "WMA")]
 
 OPTIONS = [
+    # --- appearance
+    Option("theme", "appearance", "Theme", "Dark or light. “Same as the system” follows your desktop, also when "
+           "it switches by itself in the evening.", "choice",
+           [("system", "Same as the system"), ("dark", "Dark"), ("light", "Light")]),
+    Option("accent", "appearance", "Accent colour", "The colour of main buttons, selections and highlights.",
+           "choice", [("violet", "Violet"), ("coral", "Coral"), ("teal", "Teal")]),
+
     # --- folders & performance
     Option("library", "general", "FLAC library", "Your lossless master copies.", "folder"),
     Option("opus", "general", "Opus export", "Generated copies for the phone. Mirrors the library's folder "
