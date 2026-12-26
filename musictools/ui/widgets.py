@@ -51,12 +51,16 @@ class JobManager(QObject):
     busyChanged = Signal(bool)
     started = Signal(str)
     progressed = Signal(int, int, str)
+    logged = Signal(str, str)                 # every line any job logs (for the Activity bar)
+    finished = Signal(str, str, str)          # name, outcome ("ok" | "error" | "cancelled"), last line
+    cancelling = Signal()                     # Cancel was pressed: the job stops at its next check
     _finished = Signal(object, object, object)
 
     def __init__(self):
         super().__init__()
         self.ctx = None
         self.name = ""
+        self._last, self._outcome = "", "ok"
         self._finished.connect(self._on_finished, Qt.QueuedConnection)
 
     @property
@@ -76,6 +80,8 @@ class JobManager(QObject):
         if log:
             log.attach(ctx)
         ctx.progressed.connect(self.progressed)
+        ctx.logged.connect(self._logged)
+        self._last, self._outcome = "", "ok"
         self.busyChanged.emit(True)
         self.started.emit(name)
 
@@ -84,6 +90,7 @@ class JobManager(QObject):
             try:
                 result = fn(ctx, *args)
             except Cancelled:
+                self._outcome = "cancelled"
                 ctx.log("Cancelled.", "warn")
             except Exception as e:
                 error = e
@@ -95,14 +102,23 @@ class JobManager(QObject):
         return True
 
     def cancel(self):
-        if self.ctx:
+        if self.ctx and not self.ctx.cancelled:
             self.ctx.cancel()
+            self.cancelling.emit()
+
+    def _logged(self, msg, level):
+        if msg.strip() and level != "muted":
+            self._last = msg.strip()
+        self.logged.emit(msg, level)
 
     def _on_finished(self, result, error, on_done):
         EXCLUSIVE.release()
+        name = self.name
         self.ctx = None
         self.name = ""
         self.busyChanged.emit(False)
+        outcome = "error" if error is not None else self._outcome
+        self.finished.emit(name, outcome, str(error) if error is not None else self._last)
         if on_done and error is None:
             on_done(result)
 
@@ -375,13 +391,22 @@ class LogPanel(QWidget):
         lay = vbox(hbox(self.status, None, self.cancel_btn), self.bar, self.view, spacing=8)
         self.setLayout(lay)
         jobs.busyChanged.connect(self._busy)
+        jobs.cancelling.connect(self._cancelling)
         self._mine = False
+
+    def _cancelling(self):
+        if self._mine:
+            self.cancel_btn.setEnabled(False)
+            self.cancel_btn.setText("Stopping…")
+            self.status.setText("Stopping…")
 
     def attach(self, ctx):
         self.view.clear()
         self._mine = True
         self.bar.setRange(0, 0)
         self.bar.show()
+        self.cancel_btn.setEnabled(True)
+        self.cancel_btn.setText("Cancel")
         self.cancel_btn.show()
         self.status.setText("Working…")
         ctx.logged.connect(self.append)
@@ -396,7 +421,8 @@ class LogPanel(QWidget):
     def _progress(self, done, total, text):
         self.bar.setRange(0, max(total, 1))
         self.bar.setValue(done)
-        self.status.setText(text or f"{done} / {total}")
+        if self.cancel_btn.isEnabled():         # not while it says "Stopping…"
+            self.status.setText(text or f"{done} / {total}")
 
     def _busy(self, busy):
         if not busy and self._mine:

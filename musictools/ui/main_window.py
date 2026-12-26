@@ -3,16 +3,17 @@
 import threading
 import time
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QProgressBar,
-                               QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
 from ..core import library, pipeline
 from ..core.jobs import EXCLUSIVE
 from ..core.tags import read_track
-from ..core.util import APP_NAME, APP_VERSION, AUDIO_EXTS, SETTINGS, plural
-from . import icons
-from .widgets import JobManager, PageHeader, label
+from ..core.util import APP_NAME, AUDIO_EXTS, SETTINGS, plural
+from . import icons, theme
+from .frame import ActivityBar, CommandPalette, Sidebar
+from .widgets import JobManager, PageHeader
 
 
 class Background(QObject):
@@ -86,6 +87,7 @@ class Page(QWidget):
         super().__init__()
         self.win, self.jobs, self.store, self.bg = win, win.jobs, win.store, win.bg
         self.locked = []
+        self.setFocusPolicy(Qt.ClickFocus)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         content = QWidget()
@@ -170,17 +172,27 @@ class MainWindow(QMainWindow):
         lay = QHBoxLayout(root)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(self._sidebar())
+        self.sidebar = self._sidebar()
+        lay.addWidget(self.sidebar)
+        main = QWidget()
+        col = QVBoxLayout(main)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
         self.stack = QStackedWidget()
         for p in self.pages:
             self.stack.addWidget(p)
-        lay.addWidget(self.stack, 1)
+        col.addWidget(self.stack, 1)
+        self.activity = ActivityBar(self.jobs, main)
+        col.addWidget(self.activity)
+        lay.addWidget(main, 1)
         self.setCentralWidget(root)
-        self.nav.setCurrentRow(0)
+        self.show_page(0)
 
-        self.jobs.busyChanged.connect(self._job_busy)
-        self.jobs.started.connect(lambda name: self.job_title.setText(name))
-        self.jobs.progressed.connect(self._job_progress)
+        self.palette = CommandPalette(self)
+        for keys, fn in (("Ctrl+K", self.palette.open_), ("Ctrl+B", self.sidebar.toggle)):
+            QShortcut(QKeySequence(keys), self, fn)
+        for n, idx in enumerate(self._nav_order[:9], 1):
+            QShortcut(QKeySequence(f"Ctrl+{n}"), self, lambda i=idx: self.show_page(i))
 
         # Folder watcher: poll the library and run the pipeline when new FLACs settle
         self._snapshot = None
@@ -205,102 +217,86 @@ class MainWindow(QMainWindow):
         for p in self.pages:
             p.set_follower(follower, name)
 
-    # --- sidebar
+    # --- sidebar and pages
+
+    # Until the pages are rebuilt for 4.4 the sidebar groups today's pages by what they're for; the tools in
+    # "Tools" become automatic upkeep (and actions in the Library) later.
+    NAV = [(None, ["DashboardPage"]),
+           ("Library", ["TagsPage", "LyricsPage", "PlaylistsPage", "HealthPage", "OrganizePage"]),
+           ("Devices", ["PhonePage"]),
+           ("Tools", ["ImportPage", "ConvertPage", "EnhancePage"])]
 
     def _sidebar(self):
-        side = QWidget()
-        side.setObjectName("sidebar")
-        side.setFixedWidth(232)
-        col = QVBoxLayout(side)
-        col.setContentsMargins(0, 22, 0, 16)
-        col.setSpacing(4)
-
-        brand = QHBoxLayout()
-        brand.setContentsMargins(22, 0, 16, 14)
-        brand.setSpacing(11)
-        logo = QLabel()
-        icons.bind_logo(logo, 34)
-        brand.addWidget(logo)
-        txt = QVBoxLayout()
-        txt.setSpacing(0)
-        txt.addWidget(label(APP_NAME, "brand"))
-        txt.addWidget(label(f"Library toolkit · v{APP_VERSION}", "brandSub"))
-        brand.addLayout(txt)
-        brand.addStretch(1)
-        col.addLayout(brand)
-
-        self.nav = QListWidget()
-        self.nav.setObjectName("nav")
-        self.nav.setIconSize(QSize(18, 18))
-        self.nav.setCursor(Qt.PointingHandCursor)
-        self.nav.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        sections = {4: "LIBRARY", 10: "APP"}
-        for i, p in enumerate(self.pages):
-            if i in sections:
-                sep = QListWidgetItem(sections[i])
-                sep.setFlags(Qt.NoItemFlags)
-                sep.setForeground(Qt.gray)
-                sep.setSizeHint(QSize(0, 34))
-                f = sep.font()
-                f.setPointSizeF(7.8)
-                f.setBold(True)
-                sep.setFont(f)
-                self.nav.addItem(sep)
-            item = icons.bind(QListWidgetItem(p.title), p.icon, "MUTED", "ACCENT_HI")
-            item.setData(Qt.UserRole, i)
-            item.setSizeHint(QSize(0, 40))
-            self.nav.addItem(item)
-        self.nav.currentItemChanged.connect(self._nav_changed)
-        col.addWidget(self.nav, 1)
-
-        self.job_box = QWidget()
-        self.job_box.setObjectName("jobBox")
-        jl = QVBoxLayout(self.job_box)
-        jl.setContentsMargins(12, 10, 12, 12)
-        jl.setSpacing(6)
-        self.job_title = label("", "jobTitle")
-        self.job_text = label("Working…", "jobText")
-        self.job_bar = QProgressBar()
-        self.job_bar.setTextVisible(False)
-        jl.addWidget(self.job_title)
-        jl.addWidget(self.job_bar)
-        jl.addWidget(self.job_text)
-        wrap = QHBoxLayout()
-        wrap.setContentsMargins(12, 0, 12, 0)
-        wrap.addWidget(self.job_box)
-        col.addLayout(wrap)
-        self.job_box.hide()
+        index = {type(p).__name__: i for i, p in enumerate(self.pages)}
+        entry = lambda name: (index[name], self.pages[index[name]].title, self.pages[index[name]].icon)  # noqa: E731
+        sections = [(head, [entry(n) for n in names]) for head, names in self.NAV]
+        self._nav_order = [i for _, items in sections for i, _, _ in items] + [index["SettingsPage"]]
+        side = Sidebar(sections, entry("SettingsPage"))
+        side.pageChosen.connect(self.show_page)
+        side.searchClicked.connect(lambda: self.palette.open_())
         return side
 
-    def _nav_changed(self, item, _prev):
-        if item is None:
-            return
-        idx = item.data(Qt.UserRole)
-        if idx is None:
-            return
+    def show_page(self, idx):
+        self.sidebar.select(idx)
         self.stack.setCurrentIndex(idx)
+        self.pages[idx].setFocus(Qt.OtherFocusReason)     # Tab starts from the page, not the sidebar
         self.pages[idx].on_show()
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        QTimer.singleShot(0, lambda: self.stack.currentWidget().setFocus(Qt.OtherFocusReason))
+
     def go(self, page_cls):
-        for row in range(self.nav.count()):
-            idx = self.nav.item(row).data(Qt.UserRole)
-            if idx is not None and isinstance(self.pages[idx], page_cls):
-                self.nav.setCurrentRow(row)
-                return self.pages[idx]
+        for idx, p in enumerate(self.pages):
+            if isinstance(p, page_cls):
+                self.show_page(idx)
+                return p
 
     def page(self, page_cls):
         return next(p for p in self.pages if isinstance(p, page_cls))
 
-    def _job_busy(self, busy):
-        self.job_box.setVisible(busy)
-        if busy:
-            self.job_bar.setRange(0, 0)
-            self.job_text.setText("Working…")
+    # --- Ctrl K
 
-    def _job_progress(self, done, total, text):
-        self.job_bar.setRange(0, max(total, 1))
-        self.job_bar.setValue(done)
-        self.job_text.setText(text or f"{done} / {total}")
+    def palette_entries(self):
+        """Everything the Ctrl K box can find: pages, actions and the library's songs."""
+        from .pages.dashboard import DashboardPage
+        from .pages.enhance import EnhancePage
+        from .pages.health import HealthPage
+        from .pages.lyrics import LyricsPage
+        from .pages.settings import SettingsPage
+        from .pages.tags import TagsPage
+        out = []
+        for idx in self._nav_order:
+            p = self.pages[idx]
+            out.append({"group": "Go to", "title": p.title, "icon": p.icon, "keywords": p.subtitle,
+                        "run": lambda i=idx: self.show_page(i)})
+
+        def act(title, page_cls, method, icon="sparkle", keywords=""):
+            def run():
+                getattr(self.go(page_cls), method)()
+            out.append({"group": "Do", "title": title, "icon": icon, "keywords": keywords, "run": run})
+
+        act("Bring everything up to date", DashboardPage, "run_pipeline", "sparkle", "pipeline convert sync")
+        act("Check every song now", HealthPage, "scan", "health", "health check damaged duplicates")
+        act("Find lyrics for many songs…", LyricsPage, "find_many", "mic", "lyrics bulk lrclib")
+        act("Fetch missing covers", EnhancePage, "fetch", "image", "cover art")
+        act("Check for updates", SettingsPage, "check_updates", "refresh", "update version")
+        for mode, title in (("system", "Same theme as the system"), ("dark", "Dark theme"), ("light", "Light theme")):
+            out.append({"group": "Appearance", "title": title, "icon": "eye", "keywords": "theme mode appearance",
+                        "run": lambda m=mode: self.set_appearance(theme=m)})
+        for name, title in theme.ACCENT_NAMES.items():
+            out.append({"group": "Appearance", "title": f"Accent colour: {title}", "icon": "image",
+                        "keywords": "accent colour color appearance", "run": lambda n=name: self.set_appearance(accent=n)})
+        out.append({"group": "Appearance", "title": "Collapse or show the sidebar", "icon": "sidebar",
+                    "hint": "Ctrl B", "keywords": "sidebar", "run": self.sidebar.toggle})
+        for t in self.store.tracks:
+            out.append({"group": "Songs", "title": t.title, "hint": t.artist, "icon": "music",
+                        "keywords": t.tag("album"), "run": lambda path=t.path: self.go(TagsPage).select_path(path)})
+        return out
+
+    def set_appearance(self, **values):
+        from .pages.settings import SettingsPage
+        self.page(SettingsPage).apply(values)
 
     # --- watch folder
 

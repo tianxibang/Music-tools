@@ -105,7 +105,7 @@ def app_font():
 def font(size="body", weight=QFont.Normal):
     f = app_font()
     f.setPointSizeF(SIZE.get(size, size) if isinstance(size, str) else size)
-    f.setWeight(weight)
+    f.setWeight(weight if isinstance(weight, QFont.Weight) else QFont.Weight(int(weight)))
     return f
 
 
@@ -366,4 +366,21 @@ QMenu::separator {{ height: 1px; background: {BORDER}; margin: 5px 8px; }}
 QDialog {{ background: {OVERLAY}; }}
 QMessageBox {{ background: {OVERLAY}; }}
 QStatusBar {{ background: {SIDEBAR}; color: {MUTED}; }}
+
+/* ---- app frame: sidebar search, Activity bar and panel, Ctrl K ---- */
+#navHeading {{ color: {FAINT}; font-size: {SIZE['tiny'] - 0.5}pt; font-weight: 700; padding: 6px 12px 4px; }}
+#searchButton {{ background: {CARD}; color: {MUTED}; text-align: left; padding: 9px 12px; font-weight: 500; border-radius: 10px; }}
+#searchButton:hover {{ background: {RAISED}; color: {TEXT}; }}
+#searchButton[collapsed="true"] {{ text-align: center; padding: 9px 0; }}
+#activityBar {{ background: {SIDEBAR}; }}
+#activityTitle {{ font-weight: 600; }}
+#activityPanel {{ background: {MENU}; border-radius: 18px; }}
+#sectionLabel {{ color: {MUTED}; font-size: {SIZE['tiny']}pt; font-weight: 700; }}
+#activityList {{ background: transparent; border-radius: 0; }}
+#activityList::item {{ padding: 2px 4px; border-radius: 8px; }}
+#paletteCard {{ background: {MENU}; border-radius: 18px; }}
+#paletteBox {{ background: transparent; border: none; font-size: 12pt; padding: 10px 8px; }}
+#paletteList {{ background: transparent; border-radius: 0; }}
+#paletteList::item {{ padding: 2px 8px; border-radius: 10px; }}
+#paletteList::item:selected {{ background: {ACCENT_SOFT}; }}
 """

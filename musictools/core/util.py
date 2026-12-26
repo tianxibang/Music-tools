@@ -30,6 +30,7 @@ def config_dir():
 DEFAULTS = {
     "theme": "system",               # system | dark | light
     "accent": "violet",              # violet | coral | teal
+    "sidebar_collapsed": False,      # only the icons in the sidebar (Ctrl B)
     "library": str(MUSIC / "lossless_music"),
     "opus": str(MUSIC / "opus_export"),
     "bitrate": 128,

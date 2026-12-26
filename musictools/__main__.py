@@ -67,6 +67,9 @@ def main():
     app.setWindowIcon(icons.app_icon())
     theme.apply(app)                # dark/light (or the system's) and the accent, from the settings
     theme.follow_system(app)
+    from .ui.frame import KeyboardFocusOnly
+    focus = KeyboardFocusOnly(app)
+    app.installEventFilter(focus)
 
     win = MainWindow()
     win.show()
