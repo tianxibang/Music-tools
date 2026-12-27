@@ -326,3 +326,61 @@ def test_lyrics_page_writes_syncs_and_saves(window, qapp, tmp_path):
     page.seek(0.0)
     page._row_clicked(page._row_of(page.doc.lines[1]), 4)
     assert abs(page.player.position() - 0.6) < 0.05
+
+
+def test_devices_page_cards_removals_and_add_a_device(window, qapp, monkeypatch):
+    import time as _time
+    from musictools.core.netsync import security
+    from musictools.ui.pages.device_cards import AddDeviceDialog, status_of
+    from musictools.ui.pages.phone import PhonePage
+    page = window.page(PhonePage)
+    s = page.app.server
+    monkeypatch.setitem(SETTINGS, "role", "main")
+    monkeypatch.setitem(SETTINGS, "phone_mode", "app")
+    page._show_mode()
+    assert s.registry.devices or page.app.empty.isVisibleTo(page.app.grid_box)      # "No devices yet"
+    s.registry.add("a" * 32, "Pixel", "phone")
+    s.registry.add("b" * 32, "Laptop", "pc")
+    s.registry.devices["a" * 32].last_seen = _time.time() - 60
+    s.reports.add("a" * 32, {"songs": 10, "ok": 9, "new": 0, "checked": 1, "damaged": ["A/B/03 Song.opus"],
+                             "damaged_count": 1})
+    s.deletions.request("b" * 32, "Laptop", "library", "Artist/Album/Gone.flac", "0" * 64)
+    page.app.on_show()
+    qapp.processEvents()
+    phone, laptop = page.app.cards["a" * 32], page.app.cards["b" * 32]
+    assert phone.state.text() == "Needs a look" and "“Song” was damaged" in phone.note.text()
+    assert laptop.state.text() == "Waits for you" and not laptop.removals.isHidden()
+    assert "Wants to remove 1 song" in laptop.removal_title.text()
+
+    laptop.decide.emit(laptop._ids, False)                     # keep it: no question asked
+    assert not s.deletions.waiting() and laptop.removals.isHidden()
+
+    phone.check.emit("a" * 32)
+    assert s.reports.wants_full("a" * 32) and not phone.check_btn.isEnabled()
+
+    d = s.registry.devices["b" * 32]
+    assert status_of(d, None, [], False, 7)[0] == "Not synced yet"
+    d.last_seen = _time.time() - 9 * 86400
+    assert status_of(d, None, [], False, 7)[0] == "Not seen for 9 days"
+
+    # a phone without the app gets a card of its own
+    monkeypatch.setitem(SETTINGS, "phone_mode", "adb")
+    page._show_mode()
+    assert page.adb_card in page.app.extra_cards
+    monkeypatch.setitem(SETTINGS, "phone_mode", "app")
+    page._show_mode()
+
+    # Add a device: kind, code, connected
+    monkeypatch.setattr(s, "start_pairing", lambda: setattr(s, "pairing", security.PairingSession()) or s.pairing)
+    monkeypatch.setattr(s, "pairing_uri", lambda: "musictools://pair?test")
+    dlg = AddDeviceDialog(page, s, lambda: True)
+    assert dlg.pages.currentIndex() == 0
+    dlg._code("pc")
+    assert dlg.pages.currentIndex() == 1 and dlg.qr.isHidden()
+    assert "".join(t.text() for t in dlg.tiles) == dlg.session.code
+    dlg.session.used = True
+    s.registry.add("c" * 32, "New laptop", "pc")
+    dlg._tick()
+    assert dlg.pages.currentIndex() == 2 and "New laptop is connected" in dlg.done_title.text()
+    dlg.reject()
+    assert s.pairing is None

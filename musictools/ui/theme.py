@@ -405,6 +405,7 @@ QPushButton#stat:focus {{ border: 2px solid {ACCENT_HI}; }}
 #tone_warn {{ background: {WARN_SOFT}; border-radius: 11px; }}
 #tone_err {{ background: {ERR_SOFT}; border-radius: 11px; }}
 #tone_accent {{ background: {ACCENT_SOFT}; border-radius: 11px; }}
+#tone_ok {{ background: {OK_SOFT}; border-radius: 14px; }}
 #okText {{ color: {OK}; font-weight: 600; }}
 #warnText {{ color: {WARN}; }}
 #dialogTitle {{ font-size: {SIZE['heading']}pt; font-weight: 700; }}
@@ -415,6 +416,20 @@ QPushButton#choice:focus {{ border: 2px solid {ACCENT_HI}; }}
 #choiceAction {{ color: {ACCENT_HI}; font-weight: 600; background: transparent; }}
 QPushButton[kind="link"] {{ background: transparent; color: {ACCENT_HI}; padding: 2px 4px; font-weight: 600; }}
 QPushButton[kind="link"]:hover {{ text-decoration: underline; }}
+
+/* ---- Devices ---- */
+#deviceIcon {{ background: {RAISED}; border-radius: 14px; }}
+#deviceName {{ font-size: {SIZE['heading'] - 1}pt; font-weight: 650; }}
+#deviceState {{ font-size: {SIZE['small']}pt; font-weight: 600; }}
+#deviceStat {{ background: {BG}; border-radius: 12px; }}
+#deviceStat QLabel {{ background: transparent; }}
+#deviceStatValue {{ font-size: 14pt; font-weight: 700; }}
+#deviceNote {{ border-radius: 12px; padding: 10px 14px; background: {RAISED}; }}
+#deviceNote[tone="err"] {{ background: {ERR_SOFT}; }}
+#deviceNote[tone="ok"] {{ background: {OK_SOFT}; }}
+#deviceNote[tone="accent"] {{ background: {ACCENT_SOFT}; }}
+#codeTile {{ background: {BG}; border-radius: 12px; padding: 10px 14px; }}
+#waitingText {{ color: {ACCENT_HI}; font-weight: 600; }}
 
 /* ---- Library ---- */
 QPushButton[kind="chip"] {{ background: {CARD}; color: {MUTED}; border-radius: 14px; padding: 5px 14px; min-height: 18px; font-weight: 600; }}

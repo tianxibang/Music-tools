@@ -3,17 +3,16 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHeaderView, QLabel, QMessageBox, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout)
+from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, QGridLayout, QHeaderView, QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from ...core.netsync import security, usb
-from ...core.netsync.library import describe_report
+from ...core.netsync import usb
 from ...core.netsync.server import SyncServer, local_addresses
 from ...core.util import SETTINGS, plural
 from .. import theme
 from ..main_window import Page
 from ..widgets import Card, LogPanel, Toggle, button, hbox, label, trash_file
+from .device_cards import DeviceCard, EmptyCard, settle
 
 STATE_TEXT = {"receiving": "Receiving", "received": "Waiting", "imported": "Added to library",
               "converting": "Converting", "ready": "Ready for phone", "duplicate": "Already in library",
@@ -69,69 +68,11 @@ def _ago(ts):
     return "just now"
 
 
-class PairDialog(QDialog):
-    """Shows the one-time code and a QR code with the certificate fingerprint for the phone to scan."""
-
-    def __init__(self, parent, server):
-        super().__init__(parent)
-        self.server = server
-        self.session = server.start_pairing()
-        self.setWindowTitle("Pair a device")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 22, 28, 20)
-        lay.setSpacing(12)
-        lay.addWidget(label("<b>Phone:</b> open Music Tools, and scan this code or tap this PC and type the code "
-                            "below.<br><b>Another computer:</b> Sync → Follows another PC → Pair with the main PC, "
-                            "and type the code below.", wrap=True))
-        qr = QLabel()
-        qr.setPixmap(qr_pixmap(server.pairing_uri()))
-        qr.setAlignment(Qt.AlignCenter)
-        lay.addWidget(qr)
-        lay.addWidget(label("Pairing code:", "muted"))
-        code = QLabel(security.format_code(self.session.code))
-        code.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        code.setAlignment(Qt.AlignCenter)
-        f = theme.mono_font()
-        f.setPointSizeF(20)
-        f.setWeight(QFont.DemiBold)
-        code.setFont(f)
-        lay.addWidget(code)
-        addrs = local_addresses()
-        lay.addWidget(label(f"PC address: {', '.join(f'{a}:{server.port}' for a in addrs) or 'unknown'}"
-                            f"  ·  certificate {server.identity.fingerprint[:4].upper()}…"
-                            f"{server.identity.fingerprint[-4:].upper()}", "hint", wrap=True))
-        self.countdown = label("", "hint")
-        lay.addWidget(self.countdown)
-        close = button("Cancel")
-        close.clicked.connect(self.reject)
-        lay.addLayout(hbox(None, close))
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._tick)
-        self.timer.start(1000)
-        self._tick()
-
-    def _tick(self):
-        if self.session.used:
-            self.accept()
-            return
-        left = int(self.session.expires - time.time())
-        if not self.session.active:
-            self.countdown.setText("This code has expired or was entered wrong too often. Close and try again.")
-            self.timer.stop()
-            return
-        self.countdown.setText(f"Code expires in {left // 60}:{left % 60:02d}")
-
-    def done(self, r):
-        self.timer.stop()
-        if self.server.pairing is self.session:
-            self.server.pairing = None  # a closed dialog shouldn't leave a code usable
-        super().done(r)
-
-
 class DevicesPage(Page):
+    """The sync server's side of the Devices page: a card for each paired device, what they sent and changed,
+    and (for the Connection section) the server's switches and log."""
     title = "Devices"
-    subtitle = "Let the Music Tools phone app and your other computers sync with this PC: new music they send " \
-               "is added to the library, and the Opus versions go back to them."
+    subtitle = "Your phone and your other computers sync with this PC."
     icon = "wifi"
 
     def __init__(self, win, embedded=False):
@@ -141,9 +82,10 @@ class DevicesPage(Page):
         self.bridge.changed.connect(self._changed)
         self.server = SyncServer(SETTINGS, log=lambda msg, level="info": self.bridge.logged.emit(msg, level),
                                  on_change=self.bridge.changed.emit)
+        self.on_add = None              # set by the Devices page: opens Add a device
 
-        card = Card("Sync server", "The phone app and your other computers find this PC on your Wi-Fi (the phone "
-                    "also over a USB cable).",
+        # --- Connection (shown in the Devices page's Connection section)
+        card = Card("Sync server", "Your devices find this PC on your Wi-Fi (a phone also over a USB cable).",
                     icon="wifi")
         self.enabled = Toggle("Turn on the sync server", SETTINGS["net_enabled"])
         self.enabled.toggled.connect(self._toggle_server)
@@ -153,7 +95,7 @@ class DevicesPage(Page):
         self.secure = Toggle("Require pairing (recommended)", SETTINGS["net_require_pairing"])
         self.secure.toggled.connect(self._toggle_secure)
         card.add(self.secure)
-        card.add(label("With pairing, only devices you approved with a code can see or add music. Turn it off "
+        card.add(label("With pairing, only devices you added with a code can see or add music. Turn it off "
                        "to let any device on your home network sync without a code; connections are still "
                        "encrypted and outside networks are always refused.", "hint", wrap=True))
         self.usb = Toggle("Also sync over a USB cable (needs USB debugging on the phone)", SETTINGS["net_usb"])
@@ -162,45 +104,51 @@ class DevicesPage(Page):
         self.usb_status = label("", "hint")
         card.add(self.usb_status)
         if sys.platform.startswith("linux"):
-            card.add(label(f"Devices can't find this PC? Your firewall may block it: "
-                           f"sudo firewall-cmd --add-port={SETTINGS['net_port']}/tcp --add-service=mdns --permanent "
-                           f"&& sudo firewall-cmd --reload", "hint", wrap=True))
-        self.add(card)
-
-        devs = Card("Paired devices", "Phones and computers that sync with this PC.", icon="phone")
-        self.dev_warn = label("", wrap=True)
-        self.dev_warn.setStyleSheet(f"color: {theme.WARN};")
-        devs.add(self.dev_warn)
-        self.dev_table = _table(["Device", "Type", "Last seen", "Address", "Last check"], [220, 70, 110, 130])
-        self.dev_table.setMinimumHeight(150)
-        devs.add(self.dev_table)
-        self.pair_btn = button("Pair a device…", "primary", "plus")
-        self.pair_btn.clicked.connect(self.pair)
-        remove = button("Remove", "danger", "trash", "Unpair: the device has to pair again to sync")
-        remove.clicked.connect(self.remove)
-        check = button("Check now", icon="health", tip="Ask the selected device to check every file it has against "
-                                                      "this PC's checksums at its next sync, and fix what's damaged "
-                                                      "or missing")
-        check.clicked.connect(self.request_check)
-        devs.add(hbox(self.pair_btn, check, remove, None))
-        devs.add(label("After every sync, each device reports whether its copy of your music is complete and "
-                       "undamaged. Hover over a result for the files.", "hint", wrap=True))
-        self.damage = label("", wrap=True)
-        self.damage.setStyleSheet(f"color: {theme.ERR};")
-        self.fix_opus = button("Re-create damaged Opus copies", icon="convert",
-                               tip="Move the damaged Opus copies to the trash and convert them again")
-        self.fix_opus.clicked.connect(self.recreate_damaged)
+            fw = label("Devices can't find this PC? Your firewall may block it.", "hint")
+            fw.setToolTip(f"sudo firewall-cmd --add-port={SETTINGS['net_port']}/tcp --add-service=mdns "
+                          f"--permanent && sudo firewall-cmd --reload")
+            copy = button("Copy the command", "link")
+            copy.clicked.connect(lambda: QApplication.clipboard().setText(fw.toolTip()))
+            card.add(hbox(fw, copy, None))
         verify = self.lock(button("Check this PC's files", icon="health",
                                   tip="Read every file this PC offers again and compare it with its checksum, to "
                                       "find files the disk damaged (a few are re-read every hour anyway)"))
         verify.clicked.connect(self.verify_here)
-        devs.add(self.damage)
-        devs.add(hbox(verify, self.fix_opus, None))
-        self.add(devs)
+        card.add(hbox(verify, None))
+        self.server_card = card
+        self.log = LogPanel(self.jobs, 120)
+        self.log.view.setMaximumHeight(180)
 
-        self.removals = Card("Removals waiting for your OK", "A computer that follows this one removed these songs. "
-                             "Remove them here too (they go to the trash, with their Opus copies, and every device "
-                             "follows), or keep them (the computer gets them back).", icon="trash")
+        # --- this PC's own files got damaged
+        self.damage_card = QFrame()
+        self.damage_card.setObjectName("card")
+        dl = QVBoxLayout(self.damage_card)
+        dl.setContentsMargins(20, 18, 20, 18)
+        dl.setSpacing(10)
+        self.damage = label("", "attnTitle", wrap=True)
+        self.damage_detail = label("", "muted", wrap=True)
+        self.fix_opus = button("Make the phone copies again", "primary", "convert",
+                               tip="Move the damaged phone copies to the trash and convert them again")
+        self.fix_opus.clicked.connect(self.recreate_damaged)
+        dl.addWidget(self.damage)
+        dl.addWidget(self.damage_detail)
+        dl.addLayout(hbox(self.fix_opus, None))
+        self.damage_card.hide()
+        self.add(self.damage_card)
+
+        # --- a card for each device
+        self.grid_box = QWidget()
+        self.grid = QGridLayout(self.grid_box)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(18)
+        self.cards, self.extra_cards, self._placed = {}, [], None
+        self.empty = EmptyCard(lambda: self.on_add and self.on_add())
+        self.empty.setParent(self.grid_box)
+        self.add(self.grid_box)
+
+        # removal requests from devices that were unpaired since (the rest are on the device cards)
+        self.removals = Card("Removals waiting for your OK", "A computer that isn't paired anymore removed these "
+                             "songs. Remove them here too, or keep them.", icon="trash")
         self.removal_table = _table(["Song", "Asked by", "When"], [420, 160])
         self.removal_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.removal_table.setMinimumHeight(120)
@@ -212,25 +160,23 @@ class DevicesPage(Page):
         self.removals.add(hbox(approve, keep, None))
         self.add(self.removals)
 
-        from .changes import ChangeLog
-        hist = Card("Changes from your devices", "What each computer changed, sent and fetched, and what this PC "
-                    "did with it.", icon="clock")
-        self.history = ChangeLog(self.server.journal.entries)
-        hist.add(self.history.bar)
-        hist.add(self.history.table)
-        self.add(hist)
-
-        inbox = Card("Sent from your devices", "New music from your phone and other computers is filed into your "
-                     "library like an import and converted; a phone then swaps its FLAC for the Opus.", icon="down")
+        self.inbox = Card("Sent from your devices", "New music from your devices is added to the library and "
+                          "converted; a phone then swaps its FLAC for the phone copy.", icon="down")
         self.inbox_table = _table(["File", "Status", "In library as"], [280, 150])
         self.inbox_table.setMinimumHeight(150)
-        inbox.add(self.inbox_table)
-        inbox.add(label("Files stay here until the device that sent them has picked them up again.", "hint"))
-        self.add(inbox)
+        self.inbox.add(self.inbox_table)
+        self.inbox.add(label("Files stay here until the device that sent them has picked them up again.", "hint"))
+        self.add(self.inbox)
 
-        self.log = LogPanel(self.jobs, 120)
-        self.log.view.setMaximumHeight(180)
-        self.add(self.log)
+        from .changes import ChangeLog
+        hist = Card("Changes from your devices", "What each device changed, sent and fetched, and what this PC "
+                    "did with it.", icon="clock")
+        self.history = ChangeLog(self.server.journal.entries)
+        self.history.table.setMinimumHeight(160)
+        hist.add(self.history.bar)
+        hist.add(self.history.table)
+        self.history_card = hist
+        self.add(hist)
 
         self.refresh_timer = QTimer(self)
         self.refresh_timer.timeout.connect(self._refresh)
@@ -249,15 +195,18 @@ class DevicesPage(Page):
         self._refresh_changes()
 
     def _refresh_changes(self):
+        known = set(self.server.registry.devices)
         waiting = sorted(self.server.deletions.waiting(), key=lambda i: i["time"])
-        self.removals.setVisible(bool(waiting))
-        self.removal_table.setRowCount(len(waiting))
-        for r, it in enumerate(waiting):
-            song = QTableWidgetItem(it["path"] if it["root"] == "library" else f"Opus export: {it['path']}")
+        orphans = [it for it in waiting if it["device"] not in known]
+        self.removals.setVisible(bool(orphans))
+        self.removal_table.setRowCount(len(orphans))
+        for r, it in enumerate(orphans):
+            song = QTableWidgetItem(it["path"] if it["root"] == "library" else f"Phone copy: {it['path']}")
             song.setData(Qt.UserRole, it["id"])
             for c, item in enumerate((song, QTableWidgetItem(it["device_name"]), QTableWidgetItem(_ago(it["time"])))):
                 self.removal_table.setItem(r, c, item)
         self.history.refresh()
+        self._refresh_cards()
 
     def _decide_removals(self, approve):
         rows = sorted({i.row() for i in self.removal_table.selectedIndexes()})
@@ -265,15 +214,85 @@ class DevicesPage(Page):
         if not ids:
             QMessageBox.information(self, "Removals", "Select one or more songs first.")
             return
+        self.decide(ids, approve)
+
+    def decide(self, ids, approve):
+        """Remove (approve) or keep the songs a device asked to remove."""
         if approve and QMessageBox.question(
-                self, "Remove songs", f"Move {plural(len(ids), 'song')} to the trash, with their Opus copies? "
+                self, "Remove songs", f"Move {plural(len(ids), 'song')} to the trash, with their phone copies? "
                                       f"Every device removes them too.") != QMessageBox.Yes:
             return
         for i in ids:
             self.server.decide_deletion(i, approve)
+        self.log.append(f"{'Removed' if approve else 'Kept'} {plural(len(ids), 'song')} a device asked to remove.",
+                        "ok")
         if approve:
             self.store.reload()
         self._refresh_changes()
+
+    # --- device cards
+
+    def _refresh_cards(self):
+        s = self.server
+        devices = sorted(s.registry.devices.values(), key=lambda d: d.name.lower())
+        waiting = sorted(s.deletions.waiting(), key=lambda i: i["time"])
+        for d in devices:
+            card = self.cards.get(d.id)
+            if card is None:
+                card = self.cards[d.id] = DeviceCard(d)
+                card.check.connect(self.request_check)
+                card.unpair.connect(self.remove)
+                card.history.connect(self.show_history)
+                card.decide.connect(self.decide)
+            card.set(d, s.reports.get(d.id), [it for it in waiting if it["device"] == d.id],
+                     s.reports.wants_full(d.id), SETTINGS["device_stale_days"])
+        for gone in set(self.cards) - set(s.registry.devices):
+            self.cards.pop(gone).deleteLater()
+        self._place()
+
+    def _place(self, force=False):
+        order = [self.cards[d.id] for d in sorted(self.server.registry.devices.values(),
+                                                  key=lambda d: d.name.lower())] + list(self.extra_cards)
+        cols = 2 if self.grid_box.width() >= 820 or not self.grid_box.isVisible() else 1
+        key = ([id(c) for c in order], cols)
+        if key == self._placed and not force:
+            return
+        self._placed = key
+        while self.grid.count():
+            self.grid.takeAt(0)
+        shown = order or [self.empty]
+        for i, card in enumerate(shown):
+            self.grid.addWidget(card, i // cols, i % cols)
+        self.empty.setVisible(not order)
+        for c in range(2):
+            self.grid.setColumnStretch(c, 1 if c < cols else 0)
+        QTimer.singleShot(0, self.grid_box, lambda: settle(self.grid_box))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place()
+
+    def show_history(self, name):
+        """A device's changes, in a window of their own."""
+        from .changes import ChangeLog
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Changes from {name}")
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+        lay.addWidget(label(f"Changes from {name}", "dialogTitle"))
+        log = ChangeLog(lambda: [e for e in self.server.journal.entries() if e.get("device") == name],
+                        show_device=False)
+        lay.addWidget(log.hide_fetched)
+        lay.addWidget(log.table, 1)
+        close = button("Close", "ghost")
+        close.clicked.connect(dlg.accept)
+        lay.addLayout(hbox(None, close))
+        log.refresh()
+        if not log.table.rowCount():
+            lay.insertWidget(1, label("Nothing yet: changes show up here after its first sync.", "muted"))
+        dlg.resize(760, 480)
+        dlg.exec()
 
     def shutdown(self):
         if self.server.running:
@@ -344,34 +363,33 @@ class DevicesPage(Page):
         self._refresh()
         self._check_usb()
 
-    def pair(self):
+    def start(self):
+        """Turn the sync server on (for Add a device); returns whether it runs."""
         if not self.server.running:
             self.enabled.setChecked(True)
-            if not self.server.running:
-                return
-        PairDialog(self, self.server).exec()
-        self._refresh()
+        return self.server.running
 
-    def remove(self):
-        row = self.dev_table.currentRow()
-        if row < 0:
+    def pair(self):
+        if self.on_add:
+            self.on_add()
+
+    def remove(self, dev_id):
+        d = self.server.registry.devices.get(dev_id)
+        if d is None:
             return
-        dev_id = self.dev_table.item(row, 0).data(Qt.UserRole)
-        name = self.dev_table.item(row, 0).text()
-        if QMessageBox.question(self, "Remove device", f"Unpair “{name}”? It will have to pair again to sync.") \
+        if QMessageBox.question(self, "Unpair", f"Unpair “{d.name}”? It stops syncing until you add it again.") \
                 == QMessageBox.Yes:
             self.server.registry.remove(dev_id)
             self.server.reports.forget(dev_id)
-            self.log.append(f"Removed {name}.", "warn")
+            self.log.append(f"Unpaired {d.name}.", "warn")
             self._refresh()
 
-    def request_check(self):
-        row = self.dev_table.currentRow()
-        if row < 0:
-            QMessageBox.information(self, "Check now", "Select a device in the list first.")
+    def request_check(self, dev_id):
+        d = self.server.registry.devices.get(dev_id)
+        if d is None:
             return
-        self.server.reports.request(self.dev_table.item(row, 0).data(Qt.UserRole))
-        self.log.append(f"{self.dev_table.item(row, 0).text()} will check every file at its next sync.")
+        self.server.reports.request(dev_id)
+        self.log.append(f"{d.name} will check every file at its next sync.")
         self._refresh()
 
     def verify_here(self):
@@ -415,28 +433,28 @@ class DevicesPage(Page):
         opus = [p for p in damaged if Path(p).is_relative_to(opus_root)]
         lib = [p for p in damaged if p not in opus]
         self.fix_opus.setVisible(bool(opus))
+        self.damage_card.setVisible(bool(damaged))
         if not damaged:
-            self.damage.hide()
             return
-        names = ", ".join(Path(p).name for p in list(damaged)[:4]) + (" …" if len(damaged) > 4 else "")
-        msg = f"⚠ {plural(len(damaged), 'file')} on this PC got damaged on the disk: {names}. "
+        names = ", ".join(Path(p).stem for p in list(damaged)[:4]) + (" …" if len(damaged) > 4 else "")
+        self.damage.setText(f"{plural(len(damaged), 'file')} on this PC got damaged on the disk")
+        msg = names + ". "
         if lib:
             msg += ("Your devices keep their good copies, and a computer that mirrors the library sends its copy back "
                     "at its next sync. If none has it, restore it from a backup. ")
         if opus:
-            msg += "Damaged Opus copies can simply be made again from their sources."
-        self.damage.setText(msg)
-        self.damage.setToolTip("\n".join(f"{p}: {d.get('error', '')}" for p, d in damaged.items()))
-        self.damage.show()
+            msg += "Damaged phone copies can simply be made again."
+        self.damage_detail.setText(msg)
+        self.damage_card.setToolTip("\n".join(f"{p}: {d.get('error', '')}" for p, d in damaged.items()))
 
     def _changed(self, what):
         if what == "damaged":
-            self.log.append("A file on this PC is damaged, or one was restored: see Paired devices.", "warn")
+            self.log.append("A file on this PC is damaged, or one was restored.", "warn")
         if what == "inbox":
             self.store.reload()  # new files in the library
         if what in ("library", "log", "deletions"):
             if what == "deletions" and self.server.deletions.waiting():
-                self.log.append("A device asks to remove songs: approve or keep them below.", "warn")
+                self.log.append("A device asks to remove songs: see its card.", "warn")
             self._refresh_changes()
         self._refresh()
 
@@ -450,23 +468,12 @@ class DevicesPage(Page):
             self.status.setText("Off: your devices can't connect.")
 
         self._show_damage()
-        warnings = s.warnings()
-        self.dev_warn.setText("\n".join(f"⚠ {text}" for _, text in warnings))
-        self.dev_warn.setVisible(bool(warnings))
-        devices = sorted(s.registry.devices.values(), key=lambda d: d.name.lower())
-        self.dev_table.setRowCount(len(devices))
-        for r, d in enumerate(devices):
-            name = QTableWidgetItem(d.name)
-            name.setData(Qt.UserRole, d.id)
-            cells = [name, QTableWidgetItem("Phone" if d.kind == "phone" else "PC"),
-                     QTableWidgetItem(_ago(d.last_seen)),
-                     QTableWidgetItem("USB" if d.last_ip in ("127.0.0.1", "::1") else d.last_ip),
-                     self._check_cell(d.id)]
-            for c, item in enumerate(cells):
-                self.dev_table.setItem(r, c, item)
+        self._refresh_cards()
+        devices = list(s.registry.devices.values())
 
         items = sorted(s.inbox.list(), key=lambda i: -i.created) if s.inbox else []
         names = {d.id: d.name for d in devices}
+        self.inbox.setVisible(bool(items))
         self.inbox_table.setRowCount(len(items))
         for r, i in enumerate(items):
             f = QTableWidgetItem(i.name)
@@ -478,25 +485,3 @@ class DevicesPage(Page):
             for c, item in enumerate((f, st, QTableWidgetItem(i.library_path))):
                 self.inbox_table.setItem(r, c, item)
 
-    def _check_cell(self, device):
-        r = self.server.reports.get(device)
-        item = QTableWidgetItem(describe_report(r))
-        bad = r and (r.get("missing_count") or r.get("damaged_count"))
-        item.setForeground(QColor(theme.ERR if bad else theme.OK if r else theme.MUTED))
-        tip = []
-        if r:
-            tip.append(f"Checked {_ago(r['time'])}: {r['ok']:,} of {r['songs']:,} songs OK, {r['new']:,} new this "
-                       f"time, {r['checked']:,} files hashed" + (" (every file)" if r.get("full") else ""))
-            for key, title in (("missing", "Missing (couldn't download)"), ("damaged", "Damaged, not fixed yet"),
-                               ("repaired", "Damaged, downloaded again"),
-                               ("restored", "Sent back to repair this PC")):
-                if r.get(key):
-                    shown = r[key][:15]
-                    more = r[key + "_count"] - len(shown)
-                    tip.append(f"{title}:\n  " + "\n  ".join(shown) + (f"\n  … and {more} more" if more > 0 else ""))
-        if self.server.reports.wants_full(device):
-            item.setText("Check requested · at the next sync")
-            item.setForeground(QColor(theme.WARN))
-            tip.insert(0, "This device checks every file the next time it syncs.")
-        item.setToolTip("\n\n".join(tip) or "This device hasn't sent a check yet (it needs Music Tools 4.3).")
-        return item
