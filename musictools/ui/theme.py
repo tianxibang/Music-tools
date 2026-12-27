@@ -27,6 +27,7 @@ MODES = {
         "OK": "#34d399", "WARN": "#fbbf24", "ERR": "#f87171",
         "HOVER": "rgba(255, 255, 255, 0.05)", "SCRIM": "rgba(5, 6, 8, 0.62)",
         "WARN_SOFT": "rgba(251, 191, 36, 0.13)", "ERR_SOFT": "rgba(248, 113, 113, 0.13)",
+        "OK_SOFT": "rgba(52, 211, 153, 0.13)",
     },
     "light": {
         "BG": "#f5f6f8", "SIDEBAR": "#eceef2", "CARD": "#ffffff", "RAISED": "#eceef1", "INPUT": "#eceef1",
@@ -36,6 +37,7 @@ MODES = {
         "OK": "#0d7f57", "WARN": "#94590a", "ERR": "#c62828",
         "HOVER": "rgba(0, 0, 0, 0.045)", "SCRIM": "rgba(20, 22, 28, 0.38)",
         "WARN_SOFT": "rgba(148, 89, 10, 0.10)", "ERR_SOFT": "rgba(198, 40, 40, 0.09)",
+        "OK_SOFT": "rgba(13, 127, 87, 0.10)",
     },
 }
 
@@ -427,11 +429,21 @@ QTableView#songList QHeaderView::section {{ background: transparent; color: {MUT
 #panelTitle {{ font-size: {SIZE['heading']}pt; font-weight: 700; }}
 #panelHeading {{ font-weight: 600; }}
 #segmented {{ background: {BG}; border-radius: 11px; }}
-QPushButton#segment {{ background: transparent; color: {MUTED}; border-radius: 9px; padding: 6px 4px; font-weight: 600; }}
+#segmentedPage {{ background: {CARD}; border-radius: 11px; }}
+QPushButton#segment {{ background: transparent; color: {MUTED}; border-radius: 9px; padding: 6px 12px; font-weight: 600; }}
 QPushButton#segment:hover {{ color: {TEXT}; }}
 QPushButton#segment:checked {{ background: {RAISED}; color: {TEXT}; }}
-QPushButton#segment:focus {{ padding: 4px 2px; }}
+QPushButton#segment:focus {{ padding: 4px 10px; }}
 #infoBox {{ background: {RAISED}; border-radius: 14px; }}
 #infoBox QLabel {{ background: transparent; }}
+#lyricsSongs {{ background: {CARD}; }}
+#lyricsSongs QPushButton[kind="chip"] {{ background: {RAISED}; }}
+#lyricsSongs QPushButton[kind="chip"]:checked {{ background: {TEXT}; color: {BG}; }}
+QPushButton#playButton {{ background: {TEXT}; border-radius: 20px; padding: 0; }}
+QPushButton#playButton:hover {{ background: {MUTED}; }}
+QPlainTextEdit#lyricsText {{ background: {CARD}; border: none; border-radius: 14px; padding: 12px 14px; }}
+QTableWidget#linesTable {{ background: transparent; border: none; }}
+QTableWidget#linesTable QHeaderView::section {{ background: transparent; color: {MUTED}; border: none; padding: 4px 6px; font-size: {SIZE['small']}pt; font-weight: 600; }}
+QPushButton[kind="ghost"]:checked {{ color: {TEXT}; background: {RAISED}; }}
 QPlainTextEdit#lyricsPreview {{ background: {RAISED}; border: none; border-radius: 14px; padding: 10px; }}
 """

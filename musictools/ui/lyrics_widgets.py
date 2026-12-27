@@ -1,5 +1,7 @@
 """The lyrics editor's timeline (waveform with draggable lines, ad-libs and words) and its karaoke-style preview."""
 
+import re
+
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
@@ -685,6 +687,32 @@ def _move_start(line, t):
                 w.start = w.end = None
 
 
+def _wrap(pieces, fm, width):
+    """Rows of piece indexes that fit the width (a piece wider than the width gets a row of its own)."""
+    rows, row, used = [], [], 0.0
+    for j, text in enumerate(pieces):
+        if row and used + fm.horizontalAdvance(text.rstrip()) > width:
+            rows.append(row)
+            row, used = [], 0.0
+        row.append(j)
+        used += fm.horizontalAdvance(text)
+    if row:
+        rows.append(row)
+    return rows or [[0]]
+
+
+def _two_rows(text, fm, width):
+    """The text as it fits in two rows, cut short with … only when even two aren't enough."""
+    words = re.findall(r"\S+\s*", text)
+    if not words:
+        return text
+    rows = _wrap(words, fm, width)
+    if len(rows) <= 2:
+        return text
+    rest = "".join(words[j] for r in rows[1:] for j in r)
+    return "".join(words[j] for j in rows[0]).rstrip() + "\n" + fm.elidedText(rest, Qt.ElideRight, width)
+
+
 class Preview(QWidget):
     """How the lyrics will look while the song plays: the current line lit up (word by word when timed),
     duets split left and right, ad-libs under the line they belong to. While lines are still being tapped,
@@ -779,27 +807,30 @@ class Preview(QWidget):
         fm = QFontMetricsF(small)
         if prev_line:
             p.drawText(QRectF(inner.left(), r.top() + 6, inner.width(), h * 0.22),
-                       self._align(prev_line) | Qt.AlignVCenter,
-                       fm.elidedText(prev_line.text, Qt.ElideRight, inner.width()))
+                       self._align(prev_line) | Qt.AlignVCenter | Qt.TextWordWrap,
+                       _two_rows(prev_line.text, fm, inner.width()))
         if upcoming and not tap:
             p.drawText(QRectF(inner.left(), r.bottom() - h * 0.22 - 4, inner.width(), h * 0.22),
-                       self._align(upcoming) | Qt.AlignVCenter,
-                       fm.elidedText(upcoming.text, Qt.ElideRight, inner.width()))
+                       self._align(upcoming) | Qt.AlignVCenter | Qt.TextWordWrap,
+                       _two_rows(upcoming.text, fm, inner.width()))
         mid = (QRectF(inner.left(), r.top() + h * 0.3, inner.width(), h * 0.5) if tap
                else QRectF(inner.left(), r.top() + h * 0.24, inner.width(), h * 0.34))
         if now is None:
             p.setFont(big)
             p.setPen(_qc(theme.MUTED))
             p.drawText(mid, Qt.AlignCenter, "♪  ♪  ♪")
-            return
-        self._paint_line(p, now, upcoming, big, mid, self._align(now))
-        bgs = [b for b in now.bg if b.start is not None and b.start - 1.0 <= self.t]
-        if bgs and not tap:
+        else:
+            self._paint_line(p, now, upcoming, big, mid, self._align(now))
+        # an ad-lib stays until it's sung, also when the line it started on is over
+        live = [(b.start, b, line) for line in timed for b in line.bg
+                if b.start is not None and b.start - 1.0 <= self.t < adlib_end(b) + 0.3]
+        if live and not tap:
+            _, b, owner = max(live, key=lambda x: x[0])
             f = QFont(self.font())
             f.setPointSizeF(11)
             f.setItalic(True)
-            sub = QRectF(inner.left(), mid.bottom(), inner.width(), h * 0.17)
-            self._paint_line(p, bgs[-1], None, f, sub, self._align(now), ADLIB[1])
+            sub = QRectF(inner.left(), mid.bottom(), inner.width(), h * 0.2)
+            self._paint_line(p, b, None, f, sub, self._align(owner), ADLIB[1])
 
     def _paint_tap(self, p, rect, line, after, wi, section, after_section):
         """'Next ›' and the whole line Enter times next (the next word marked), the line after it below."""
@@ -859,38 +890,50 @@ class Preview(QWidget):
                        QFontMetricsF(small).elidedText(text, Qt.ElideRight, below.width()))
 
     def _paint_line(self, p, line, nxt, font, rect, align, lit="#ffffff"):
-        fm = QFontMetricsF(font)
-        while fm.horizontalAdvance(line.text) > rect.width() and font.pointSizeF() > 9:
-            font.setPointSizeF(font.pointSizeF() - 1)
-            fm = QFontMetricsF(font)
-        p.setFont(font)
+        """A line as players show it, wrapped onto more rows when it's too long for one (never cut off).
+        Words with times fill with colour while they're sung; a line without word times lights up whole."""
         timed_words = [w for w in line.words if w.start is not None]
-        if not timed_words or (len(timed_words) < 2 and timed_words[0].end is None):
-            sung = line.start is not None and self.t >= line.start
-            p.setPen(_qc(lit if sung else theme.FAINT))
-            p.drawText(rect, align | Qt.AlignVCenter, fm.elidedText(line.text, Qt.ElideRight, rect.width()))
-            return
-        # word by word: each word fills with colour while it's sung
-        pieces = [w.text for w in line.words]
-        widths = [fm.horizontalAdvance(t) for t in pieces]
-        total = sum(widths)
-        x = (rect.left() if align == Qt.AlignLeft else rect.right() - total if align == Qt.AlignRight
-             else rect.center().x() - total / 2)
-        base = rect.center().y() + (fm.ascent() - fm.descent()) / 2
-        for j, (text, wd) in enumerate(zip(pieces, widths)):
-            w = line.words[j]
-            s = w.start if w.start is not None else next(
-                (v.start for v in reversed(line.words[:j]) if v.start is not None), line.start)
-            e = line.word_end(j, nxt)
-            e = e if e is not None else (s or 0) + 0.6
-            s = s if s is not None else 0.0
-            frac = 1.0 if self.t >= e else 0.0 if self.t <= s else (self.t - s) / max(e - s, 1e-3)
-            p.setPen(_qc(theme.FAINT))
-            p.drawText(QPointF(x, base), text)
-            if frac > 0:
-                p.save()
-                p.setClipRect(QRectF(x, rect.top(), wd * frac, rect.height()))
-                p.setPen(_qc(lit))
+        by_word = bool(timed_words) and not (len(timed_words) < 2 and timed_words[0].end is None)
+        pieces = [w.text for w in line.words] if by_word else (re.findall(r"\S+\s*", line.text) or [line.text])
+        smallest = max(9.0, font.pointSizeF() * 0.7)
+        while True:             # shrink a little first, then wrap
+            fm = QFontMetricsF(font)
+            rows = _wrap(pieces, fm, rect.width())
+            if len(rows) == 1 or font.pointSizeF() <= smallest:
+                break
+            font.setPointSizeF(font.pointSizeF() - 1)
+        p.setFont(font)
+        height = len(rows) * fm.lineSpacing()
+        y = rect.center().y() - height / 2 if height <= rect.height() else rect.top()
+        sung = line.start is not None and self.t >= line.start
+        for row in rows:
+            last = pieces[row[-1]]
+            width = sum(fm.horizontalAdvance(pieces[j]) for j in row) - (fm.horizontalAdvance(last) -
+                                                                       fm.horizontalAdvance(last.rstrip()))
+            x = (rect.left() if align == Qt.AlignLeft else rect.right() - width if align == Qt.AlignRight
+                 else rect.center().x() - width / 2)
+            base = y + fm.ascent()
+            for j in row:
+                text, wd = pieces[j], fm.horizontalAdvance(pieces[j])
+                if not by_word:
+                    p.setPen(_qc(lit if sung else theme.FAINT))
+                    p.drawText(QPointF(x, base), text)
+                    x += wd
+                    continue
+                w = line.words[j]
+                s = w.start if w.start is not None else next(
+                    (v.start for v in reversed(line.words[:j]) if v.start is not None), line.start)
+                e = line.word_end(j, nxt)
+                e = e if e is not None else (s or 0) + 0.6
+                s = s if s is not None else 0.0
+                frac = 1.0 if self.t >= e else 0.0 if self.t <= s else (self.t - s) / max(e - s, 1e-3)
+                p.setPen(_qc(theme.FAINT))
                 p.drawText(QPointF(x, base), text)
-                p.restore()
-            x += wd
+                if frac > 0:
+                    p.save()
+                    p.setClipRect(QRectF(x, y, wd * frac, fm.lineSpacing()))
+                    p.setPen(_qc(lit))
+                    p.drawText(QPointF(x, base), text)
+                    p.restore()
+                x += wd
+            y += fm.lineSpacing()

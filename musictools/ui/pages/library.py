@@ -455,9 +455,9 @@ class Segmented(QFrame):
     """Tabs as a segmented control."""
     changed = Signal(int)
 
-    def __init__(self, names):
+    def __init__(self, names, on_page=False):
         super().__init__()
-        self.setObjectName("segmented")
+        self.setObjectName("segmentedPage" if on_page else "segmented")     # on the page or on a card
         lay = QHBoxLayout(self)
         lay.setContentsMargins(3, 3, 3, 3)
         lay.setSpacing(2)
@@ -471,6 +471,8 @@ class Segmented(QFrame):
             lay.addWidget(b, 1)
         self.group.button(0).setChecked(True)
         self.group.idClicked.connect(self.changed)
+        if on_page:
+            self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
 
     def set(self, i):
         self.group.button(i).setChecked(True)

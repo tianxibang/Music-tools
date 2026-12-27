@@ -1,21 +1,23 @@
 """Lyrics editor: plain lyrics, syncing them to the song line by line or word by word, duets and ad-libs,
 and looking lyrics up online for many songs at once."""
 
-from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDialog,
-                               QDoubleSpinBox, QFrame, QHeaderView, QInputDialog, QLineEdit, QMenu, QMessageBox,
-                               QPlainTextEdit, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QButtonGroup, QComboBox, QDialog,
+                               QDoubleSpinBox, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+                               QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QStyle,
+                               QStyledItemDelegate, QTableView, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
+                               QWidget, QWidgetAction)
 
-from ...core import lyrics
+from ...core import lyrics, tags
 from ...core.jobs import EXCLUSIVE
 from ...core.util import SETTINGS, human_duration, plural
 from .. import audio, icons, theme
 from ..lyrics_dialogs import BulkDialog, FilesDialog, OnlineDialog, ReviewTab
 from ..lyrics_widgets import ADLIB, MIN_LINE, MIN_WORD, VOICE_NAMES, Preview, Timeline, adlib_end, voice_colors
 from ..main_window import Page
-from ..widgets import TrackFilter, TrackModel, button, hbox, label, search_box, selected_tracks, track_table, vbox
+from ..widgets import Toggle, TrackFilter, TrackModel, button, hbox, label, search_box, selected_tracks, vbox
+from .library import CoverCache, Segmented, _rounded
 
 FILTERS = [("all", "All songs"), ("none", "Without lyrics"), ("unsynced", "Not synced yet"), ("synced", "Synced"),
            ("instrumental", "Instrumental")]
@@ -30,7 +32,20 @@ KEYS = ("<b>Space</b> play/pause · <b>Enter</b> the next line (word) starts now
         "Timeline: drag blocks or their edges · <b>Shift</b>+drag moves all later lines too · <b>Ctrl</b>+drag "
         "where two lines (or words) touch ends the first one early · <b>Ctrl</b>+wheel zooms · double-click plays · "
         "right-click for singers and ad-libs")
+KEYS_SHEET = ("<table cellspacing='0' cellpadding='3'>" + "".join(
+    f"<tr><td style='padding-right:24px'>{what}</td><td align='right'><b>{key}</b></td></tr>" for what, key in (
+        ("The next line (word) starts now", "Enter"), ("The line ends now (instrumental part)", "E"),
+        ("Back a line", "↑"), ("Play / pause", "Space"), ("Back / forward 2 s", "← →"), ("… 0.1 s", "Shift ← →"),
+        ("Selected line starts / ends at the playhead", "[  ]"), ("Clear its times", "Delete"),
+        ("Who sings it", "V"), ("Add an ad-lib at the playhead", "A"), ("Zoom the timeline", "+  −"),
+        ("Undo / redo", "Ctrl Z · Ctrl Y"), ("Save", "Ctrl S"))) + "</table>"
+    "<p>Timeline: drag blocks or their edges · <b>Shift</b>+drag moves all later lines too · <b>Ctrl</b>+drag where "
+    "two lines (or words) touch ends the first one early · <b>Ctrl</b>+wheel zooms · double-click plays · "
+    "right-click for singers and ad-libs</p>")
 VOICE_CYCLE = ["", "v1", "v2"]
+PILLS = {"": ("None", "RAISED", "MUTED"), "plain": ("Text only", "WARN_SOFT", "WARN"),
+         "lines": ("Synced", "OK_SOFT", "OK"), "words": ("By word", "OK_SOFT", "OK"),
+         "instrumental": ("Instrumental", "RAISED", "ACCENT_SOFT_TEXT")}
 
 
 def _summary(counts):
@@ -55,6 +70,80 @@ class LyricsModel(TrackModel):
             if role == Qt.UserRole:
                 return lyrics._RANK[t.lyrics]
         return super().data(index, role)
+
+
+class SongRow(QStyledItemDelegate):
+    """A song in the list: its cover, title and artist, and how far its lyrics are as a pill."""
+
+    def __init__(self, view, covers):
+        super().__init__(view)
+        self.view, self.covers = view, covers
+
+    def paint(self, p, option, index):
+        proxy = index.model()
+        t = proxy.sourceModel().tracks[proxy.mapToSource(index).row()]
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(option.rect).adjusted(0, 1, 0, -1)
+        if option.state & QStyle.State_Selected or option.state & QStyle.State_MouseOver:
+            path = QPainterPath()
+            path.addRoundedRect(r, 11, 11)
+            p.fillPath(path, theme.qcolor(theme.ACCENT_SOFT if option.state & QStyle.State_Selected else theme.HOVER))
+        box = QRectF(r.left() + 10, r.center().y() - 15, 30, 30)
+        clip = QPainterPath()
+        clip.addRoundedRect(box, 8, 8)
+        p.setClipPath(clip)
+        pm = self.covers.get(t.path) if t.has_art else None
+        if isinstance(pm, QPixmap) and not pm.isNull():
+            p.drawPixmap(box.toRect(), pm)
+        else:
+            p.fillRect(box, theme.qcolor(theme.RAISED))
+            p.drawPixmap(int(box.center().x() - 7), int(box.center().y() - 7), icons.pixmap("music", theme.FAINT, 14))
+        p.setClipping(False)
+        text, bg, fg = PILLS.get(t.lyrics, PILLS[""])
+        p.setFont(theme.font("tiny", 600))
+        pw = p.fontMetrics().horizontalAdvance(text) + 16
+        pill = QRectF(r.right() - pw - 8, r.center().y() - 10, pw, 20)
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.qcolor(getattr(theme, bg), theme.CARD))
+        p.drawRoundedRect(pill, 10, 10)
+        p.setPen(theme.qcolor(getattr(theme, fg)))
+        p.drawText(pill, Qt.AlignCenter, text)
+        x, w = box.right() + 10, pill.left() - box.right() - 18
+        p.setFont(theme.font("small", 600))
+        p.setPen(theme.qcolor(theme.TEXT))
+        p.drawText(QRectF(x, r.top() + 6, w, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(t.title, Qt.ElideRight, int(w)))
+        p.setFont(theme.font("tiny"))
+        p.setPen(theme.qcolor(theme.MUTED))
+        p.drawText(QRectF(x, r.top() + 24, w, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(t.artist, Qt.ElideRight, int(w)))
+        p.restore()
+
+    def sizeHint(self, option, index):
+        return QSize(200, 50)
+
+
+class SongList(QTableView):
+    def __init__(self, proxy, covers):
+        super().__init__()
+        self.setObjectName("songList")
+        self.setModel(proxy)
+        self.setItemDelegate(SongRow(self, covers))
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setShowGrid(False)
+        self.setMouseTracking(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.horizontalHeader().hide()
+        self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(50)
+        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.setColumnHidden(1, True)
+        self.setColumnHidden(2, True)
+        self.setSortingEnabled(True)
+        self.sortByColumn(1, Qt.AscendingOrder)       # by artist
 
 
 class LyricsFilter(TrackFilter):
@@ -106,53 +195,103 @@ class LyricsPage(Page):
         self._current_row = -1
         self._updating = False
 
-        self.search = search_box()
-        self.filter = QComboBox()
+        # --- left: the songs
+        self.search = search_box("Search songs…")
+        self.search.setMinimumWidth(0)
+        self.filter = QComboBox()                 # the chips below choose; this keeps the value
         for key, text in FILTERS:
             self.filter.addItem(text, key)
         keys = [k for k, _ in FILTERS]
         self.filter.setCurrentIndex(keys.index(SETTINGS["lyrics_filter"]) if SETTINGS["lyrics_filter"] in keys else 0)
+        self.filter.hide()
         self.count = label("", "muted")
-        self.bulk_btn = button("Find for many songs…", icon="search",
+        self.bulk_btn = button("Find for many songs…", "soft", "search",
                                tip="Look up lyrics online for the songs in the list and save the sure matches")
         self.bulk_btn.clicked.connect(self.find_many)
         self.files_btn = button("Lyrics files…", icon="folder",
                                 tip="Move lyrics out of the music files into .lrc files, or the other way round")
         self.files_btn.clicked.connect(self.move_files)
+        self.files_btn.hide()                     # in the More… menu
         self.lock(self.bulk_btn, self.files_btn)
-        reload_btn = button("", "ghost", "refresh", "Re-read the library")
-        reload_btn.clicked.connect(self.store.reload)
-        self.add(hbox(self.search, self.filter, self.count, None, self.bulk_btn, self.files_btn, reload_btn))
 
         self.model = LyricsModel()
-        self.view, _ = track_table(self.model)
         self.proxy = LyricsFilter()
         self.proxy.setSourceModel(self.model)
-        self.view.setModel(self.proxy)
-        self.view.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.view.sortByColumn(1, Qt.AscendingOrder)
-        self.view.setColumnWidth(0, 140)
-        self.view.setColumnWidth(1, 100)
-        self.view.setMinimumWidth(300)
+        self.covers = CoverCache()
+        self.covers.loaded.connect(lambda _p: self.view.viewport().update())
+        self.view = SongList(self.proxy, self.covers)
         self.view.selectionModel().selectionChanged.connect(self._track_selected)
         self.search.textChanged.connect(self._filter)
         self.filter.currentIndexChanged.connect(self._filter)
 
-        split = QSplitter(Qt.Horizontal)
-        split.addWidget(self.view)
-        split.addWidget(self._editor())
-        split.setStretchFactor(1, 1)
-        split.setChildrenCollapsible(False)
-        split.setSizes([360, 1000])
+        left = QFrame()
+        left.setObjectName("lyricsSongs")
+        left.setFixedWidth(290)
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(14, 22, 14, 10)
+        ll.setSpacing(10)
+        title_row = QHBoxLayout()
+        title_row.addWidget(label("Lyrics", "pageTitle"))
+        title_row.addStretch(1)
+        title_row.addWidget(self.count, 0, Qt.AlignBottom)
+        reload_btn = button("", "ghost", "refresh", "Read the library folder again")
+        reload_btn.clicked.connect(self.store.reload)
+        title_row.addWidget(reload_btn)
+        ll.addLayout(title_row)
+        ll.addWidget(self.search)
+        self.chip_group = QButtonGroup(self)
+        self.chips = {}
+
+        def chip(key, text):
+            b = QPushButton(text)
+            b.setProperty("kind", "chip")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False: self._pick_filter(key))
+            self.chip_group.addButton(b)
+            self.chips[key] = b
+            return b
+        # two tabs: the songs, and the lyrics found online for many songs at once (to check, or undo)
+        self.source = Segmented(["Songs", "Found online"])
+        self.source.changed.connect(lambda i: self.pages.setCurrentIndex(i))
+        self.source.setFocusPolicy(Qt.NoFocus)
+        ll.insertWidget(1, self.source)
+        for keys_ in ((("all", "All"), ("none", "None yet"), ("synced", "Synced")),
+                      (("unsynced", "Not synced"), ("instrumental", "Instrumental"))):
+            r = QHBoxLayout()
+            r.setSpacing(6)
+            for key, text in keys_:
+                r.addWidget(chip(key, text))
+            r.addStretch(1)
+            ll.addLayout(r)
+        ll.addWidget(self.bulk_btn)
+        ll.addWidget(self.view, 1)
+
+        # --- right: the editor, or the songs found online to check
         self.review = ReviewTab(self.jobs)
         self.review.openSong.connect(self.open_path)
         self.review.saveText.connect(self._save_from_review)
         self.pages = QTabWidget()
-        self.pages.tabBar().setFocusPolicy(Qt.NoFocus)
-        self.pages.addTab(split, "Editor")
+        self.pages.tabBar().hide()
+        self.pages.setDocumentMode(True)
+        self.pages.addTab(self._editor(), "Editor")
         self.pages.addTab(self.review, "")
         self._review_title()
-        self.add(self.pages, 1)
+
+        row = QHBoxLayout()
+        row.setSpacing(0)
+        row.addWidget(left)
+        row.addWidget(self.pages, 1)
+        # this page fills the window edge to edge: the song column is a column of its own
+        self.body.setContentsMargins(0, 0, 0, 0)
+        for i in range(self.body.count()):
+            w = self.body.itemAt(i).widget()
+            if w is not None:
+                w.hide()
+        self.add(row, 1)
+        self.pages.currentChanged.connect(lambda _i: self._show_filter_chip())
+        theme._notifier().changed.connect(self._restyle)
+        self._show_filter_chip()
 
         self.timer = QTimer(self, interval=33, timeout=self._tick)
         self.player.stateChanged.connect(self._play_state)
@@ -163,130 +302,189 @@ class LyricsPage(Page):
     # ------------------------------------------------------------------ layout
 
     def _editor(self):
-        panel = QFrame()
-        panel.setObjectName("card")
+        panel = QWidget()
         lay = QVBoxLayout(panel)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(10)
-        self.song_title = label("Pick a song", "cardTitle")
+        lay.setContentsMargins(28, 22, 24, 16)
+        lay.setSpacing(14)
+
+        # the song, and what to do with its lyrics
+        self.art = QLabel()
+        self.art.setFixedSize(56, 56)
+        self.song_title = label("Pick a song", "panelTitle")
         self.song_sub = label("", "muted")
         for lab in (self.song_title, self.song_sub):     # long titles mustn't widen the editor
             lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.online_btn = button("Find online…", icon="search", tip="Look the lyrics up on LRCLIB")
+        self.online_btn = button("Find online…", "soft", "search", "Look the lyrics up on LRCLIB")
         self.online_btn.clicked.connect(self.find_online)
-        self.publish_btn = button("Share…", icon="up", tip="Publish these lyrics on LRCLIB, so everyone (and every "
+        self.publish_btn = button("Share…", "soft", "up", "Publish these lyrics on LRCLIB, so everyone (and every "
                                   "app that uses LRCLIB) can find them")
         self.publish_btn.clicked.connect(self.publish)
-        self.instrumental = QCheckBox("Instrumental")
+        self.instrumental = Toggle("Instrumental")
         self.instrumental.setToolTip("A song without words: it's marked as such ([instrumental:true]) instead of "
                                      "counting as missing lyrics")
         self.instrumental.toggled.connect(self._instrumental_toggled)
-        self.save_mode = QComboBox()
+        self.save_mode = QComboBox()              # chosen in the More… menu
         for key, text in lyrics.SAVE_MODES.items():
             self.save_mode.addItem(text, key)
         self.save_mode.setCurrentIndex(max(0, list(lyrics.SAVE_MODES).index(SETTINGS.get("lyrics_save", "embed"))))
-        self.save_mode.setToolTip("Where the lyrics are saved. Lyrics already in the other place are updated too, "
-                                  "so the two never disagree.")
         self.save_mode.currentIndexChanged.connect(self._save_mode_changed)
+        self.save_mode.hide()
         self.remove_btn = button("Remove", "danger", "trash", "Delete this song's lyrics")
         self.remove_btn.clicked.connect(self.remove)
-        self.save_btn = button("Save", "primary", "check")
+        self.remove_btn.hide()                    # in the More… menu
+        self.more_btn = button("More…", "ghost")
+        self.more_menu = QMenu(self)
+        self.more_menu.aboutToShow.connect(self._fill_more)
+        self.more_btn.setMenu(self.more_menu)
+        self.save_btn = button("Save", "primary", "check", "Save (Ctrl S)")
         self.save_btn.clicked.connect(self.save)
-        head = hbox(vbox(self.song_title, self.song_sub, spacing=2), label("Save to", "muted"), self.save_mode,
-                    self.remove_btn, self.save_btn)
-        head.setStretch(0, 1)
+        QShortcut(QKeySequence("Ctrl+S"), self, self.save)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        head.addWidget(self.art)
+        head.addSpacing(4)
+        head.addLayout(vbox(self.song_title, self.song_sub, spacing=2), 1)
+        for w in (self.online_btn, self.publish_btn, self.instrumental, self.more_btn, self.save_btn):
+            head.addWidget(w)
         lay.addLayout(head)
 
+        # how: sync, edit the text, or the LRC itself
+        self.mode_seg = Segmented(["Sync", "Edit text", "LRC"], on_page=True)
+        self.mode_seg.changed.connect(lambda i: self.tabs.setCurrentIndex((1, 0, 2)[i]))
+        self.mode = QComboBox()                   # the grain segment chooses; this keeps the value
+        self.mode.addItem("Line by line", False)
+        self.mode.addItem("Word by word", True)
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        self.mode.hide()
+        self.grain = Segmented(["Line by line", "Word by word"], on_page=True)
+        self.grain.setToolTip("Line by line: Enter times the next line. Word by word: Enter times the next word, "
+                              "for karaoke-style lyrics.")
+        self.grain.changed.connect(self.mode.setCurrentIndex)
+        self.mode_hint = label("", "muted")
+        self.mode_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)     # never squeezes the switches
+        self.preview_btn = button("Preview", "ghost", "eye", "Show how players show the lyrics")
+        self.preview_btn.setCheckable(True)
+        self.preview_btn.setChecked(SETTINGS.get("lyrics_preview", True))
+        self.preview_btn.toggled.connect(self._preview_toggled)
+        keys_btn = button("?", "ghost", tip="Keyboard shortcuts")
+        keys_menu = QMenu(self)
+        keys_box = QWidgetAction(keys_menu)
+        sheet = label(KEYS_SHEET)
+        sheet.setContentsMargins(14, 10, 14, 10)
+        keys_box.setDefaultWidget(sheet)
+        keys_menu.addAction(keys_box)
+        keys_btn.setMenu(keys_menu)
+        for w in (self.mode_seg, self.grain, self.preview_btn, keys_btn, self.more_btn):
+            w.setFocusPolicy(Qt.NoFocus)
+        for b in self.mode_seg.group.buttons() + self.grain.group.buttons():
+            b.setFocusPolicy(Qt.NoFocus)
+        sync = self._sync_tab()                   # makes undo/redo, which sit in this row
+        mode_row = hbox(self.mode_seg, self.grain, 8, self.mode_hint, self.undo_btn, self.redo_btn, 8,
+                        self.preview_btn, keys_btn)
+        mode_row.setStretchFactor(self.mode_hint, 1)
+        lay.addLayout(mode_row)
+
         self.tabs = QTabWidget()
-        self.tabs.tabBar().setFocusPolicy(Qt.NoFocus)
+        self.tabs.tabBar().hide()
+        self.tabs.setDocumentMode(True)
         self.text = LyricsText()
         self.text.setPlaceholderText("Type or paste the lyrics here, one line per lyric line.\n\n"
-                                     "Pasting an .lrc file keeps its timings. Then sync them in the Sync tab.")
+                                     "Pasting an .lrc file keeps its timings. Then sync them in Sync.")
         f = QFont(self.text.font())
-        f.setPointSizeF(11)
+        f.setPointSizeF(12)
         self.text.setFont(f)
+        self.text.setObjectName("lyricsText")
         self.text.textChanged.connect(lambda: self._text_timer.start() if not self._updating else None)
         self.text.lrcPasted.connect(lambda t: self._replace_doc(lyrics.parse(t)))
         self._text_timer = QTimer(self, singleShot=True, interval=350, timeout=self._text_edited)
         self.tabs.addTab(self.text, "Text")
-        self.tabs.addTab(self._sync_tab(), "Sync")
+        self.tabs.addTab(sync, "Sync")
         self.lrc = QPlainTextEdit()
         self.lrc.setFont(theme.mono_font())
+        self.lrc.setObjectName("lyricsText")
         self.lrc.setPlaceholderText("The lyrics as they're saved (LRC). You can edit them here too.")
         self.lrc.textChanged.connect(lambda: self._lrc_timer.start() if not self._updating else None)
         self._lrc_timer = QTimer(self, singleShot=True, interval=500, timeout=self._lrc_edited)
         self.tabs.addTab(self.lrc, "LRC")
         self.tabs.currentChanged.connect(self._tab_changed)
-        corner = QWidget()
-        corner.setLayout(hbox(self.instrumental, 10, self.online_btn, self.publish_btn, margins=(0, 0, 0, 6)))
-        self.tabs.setCornerWidget(corner, Qt.TopRightCorner)
+        self.tabs.currentChanged.connect(self._show_mode)
         lay.addWidget(self.tabs, 1)
+        self._show_mode(self.tabs.currentIndex())
         return panel
 
     def _sync_tab(self):
         tab = QWidget()
         tab.setFocusPolicy(Qt.StrongFocus)
         self.sync_tab = tab
-        self.play_btn = button("", "primary", "play", "Play / pause (Space)")
+        self.play_btn = QPushButton()
+        self.play_btn.setObjectName("playButton")
+        self.play_btn.setFixedSize(40, 40)
+        self.play_btn.setCursor(Qt.PointingHandCursor)
+        self.play_btn.setToolTip("Play / pause (Space)")
+        icons.bind(self.play_btn, "play", "BG", size=16)
         self.play_btn.clicked.connect(self.toggle_play)
-        self.time_label = label("00:00.00 / 00:00.00")
-        self.time_label.setFont(theme.mono_font())
+        self.time_label = label("00:00.00 / 00:00.00", "muted")
+        f = theme.mono_font()
+        f.setPointSizeF(theme.SIZE["small"])
+        self.time_label.setFont(f)
         self.time_label.setMinimumWidth(self.time_label.fontMetrics().horizontalAdvance("000:00.00 / 000:00.00"))
+        self.tap_btn = button("Line starts now", "primary", tip="The next line starts now (Enter)")
+        self.tap_btn.clicked.connect(self.tap)
+        self.tap_end_btn = button("Ends now", "soft", tip="The line ends now, before an instrumental part (E)")
+        self.tap_end_btn.clicked.connect(self.tap_end)
+        back = button("↑", "ghost", tip="Back a line (↑)")
+        back.clicked.connect(self.tap_back)
         self.speed = QComboBox()
         for rate, text in SPEEDS:
             self.speed.addItem(text, rate)
         self.speed.setToolTip("Playback speed. Slower makes tapping easier; the pitch stays the same.")
         self.speed.currentIndexChanged.connect(lambda: self.player.set_rate(self.speed.currentData()))
-        self.mode = QComboBox()
-        self.mode.addItem("Line by line", False)
-        self.mode.addItem("Word by word", True)
-        self.mode.setToolTip("Line by line: Enter times the next line. Word by word: Enter times the next word, "
-                             "for karaoke-style lyrics.")
-        self.mode.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.speed.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-        self.mode.currentIndexChanged.connect(self._mode_changed)
         self.delay = QDoubleSpinBox()
         self.delay.setRange(0, 1)
         self.delay.setSingleStep(0.05)
         self.delay.setDecimals(2)
+        self.delay.setPrefix("Delay ")
         self.delay.setSuffix(" s")
         self.delay.setValue(float(SETTINGS.get("lyrics_tap_offset", 0.0)))
-        self.delay.setToolTip("Taps are moved this much earlier, to make up for your reaction time")
+        self.delay.setToolTip("Tap delay: taps are moved this much earlier, to make up for your reaction time")
         self.delay.valueChanged.connect(self._delay_changed)
         self.delay.editingFinished.connect(lambda: self.sync_tab.setFocus())
         self.undo_btn = button("", "ghost", "undo", "Undo (Ctrl+Z)")
         self.undo_btn.clicked.connect(self.undo)
         self.redo_btn = button("", "ghost", "redo", "Redo (Ctrl+Shift+Z)")
         self.redo_btn.clicked.connect(self.redo)
-        shift = button("Shift all…", tip="Move every line earlier or later")
-        shift.clicked.connect(self.shift_all)
-        clear = button("Clear times", tip="Remove all timings and start over")
-        clear.clicked.connect(self.clear_times)
-        zoom_out = button("−", "ghost", tip="Zoom out (Ctrl+wheel)")
-        zoom_in = button("+", "ghost", tip="Zoom in (Ctrl+wheel)")
-        for w in (self.play_btn, self.speed, self.mode, self.undo_btn, self.redo_btn, shift, clear, zoom_out, zoom_in):
+        zoom_out = button("−", "ghost", tip="Zoom out (− or Ctrl+wheel)")
+        zoom_in = button("+", "ghost", tip="Zoom in (+ or Ctrl+wheel)")
+        for w in (self.play_btn, self.tap_btn, self.tap_end_btn, back, self.speed, self.undo_btn, self.redo_btn,
+                  zoom_out, zoom_in):
             w.setFocusPolicy(Qt.NoFocus)
 
         self.preview = Preview()
+        self.preview.setFixedWidth(280)
+        self.preview.setVisible(self.preview_btn.isChecked())
         self.table = QTableWidget(0, 5)
+        self.table.setObjectName("linesTable")
         self.table.setHorizontalHeaderLabels(["", "Start", "End", "Singer", "Line"])
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
-        self.table.setAlternatingRowColors(True)
+        self.table.setFrameShape(QFrame.NoFrame)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
-        self.table.verticalHeader().setDefaultSectionSize(26)
+        self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
         self.table.horizontalHeaderItem(3).setToolTip("Who sings the line, for duets: 1, 2 or empty. Press V to "
                                                       "change it.")
         hdr = self.table.horizontalHeader()
         hdr.setSectionResizeMode(4, QHeaderView.Stretch)
+        hdr.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         for c, w in ((0, 26), (1, 92), (2, 92), (3, 54)):
             self.table.setColumnWidth(c, w)
         self.table.itemChanged.connect(self._cell_edited)
         self.table.itemSelectionChanged.connect(self._row_selected)
+        self.table.cellClicked.connect(self._row_clicked)
 
         self.timeline = Timeline(self.player)
         self.timeline.edited.connect(self.commit)
@@ -296,20 +494,70 @@ class LyricsPage(Page):
         zoom_out.clicked.connect(lambda: self.timeline.zoom(1 / 1.5))
         zoom_in.clicked.connect(lambda: self.timeline.zoom(1.5))
         self.status = label("", "muted")
-        keys = label(KEYS_SHORT, "hint", wrap=True)
-        keys.setToolTip(KEYS)
 
-        top = hbox(self.play_btn, self.time_label, 12, label("Speed", "muted"), self.speed, 12,
-                   label("Sync", "muted"), self.mode, 12, label("Tap delay", "muted"), self.delay, None)
-        tools = hbox(self.undo_btn, self.redo_btn, shift, clear, None, label("Zoom", "muted"), zoom_out, zoom_in)
-        split = QSplitter(Qt.Vertical)
-        split.addWidget(self.preview)
-        split.addWidget(self.table)
-        split.setSizes([150, 270])
-        split.setChildrenCollapsible(False)
-        tab.setLayout(vbox(top, split, tools, self.timeline, self.timeline.scrollbar, hbox(self.status, None),
-                           keys, spacing=8, margins=(0, 10, 0, 0)))
+        player = QFrame()
+        player.setObjectName("card")
+        pl = QVBoxLayout(player)
+        pl.setContentsMargins(16, 12, 16, 12)
+        pl.setSpacing(8)
+        pl.addWidget(self.timeline)
+        pl.addWidget(self.timeline.scrollbar)
+        zoom = hbox(zoom_out, zoom_in, spacing=0)
+        pl.addLayout(hbox(self.play_btn, self.time_label, 8, self.tap_btn, self.tap_end_btn, back, None,
+                          self.speed, self.delay, 8, zoom, spacing=8))
+        lines = hbox(self.table, self.preview, spacing=16)
+        tab.setLayout(vbox(lines, hbox(self.status, None), player, spacing=10, margins=(0, 4, 0, 0)))
         return tab
+
+    # ------------------------------------------------------------------ the new layout's controls
+
+    def _pick_filter(self, key):
+        self.filter.setCurrentIndex([k for k, _ in FILTERS].index(key))
+        self._show_filter_chip()
+
+    def _show_filter_chip(self):
+        self.chips[self.filter.currentData()].setChecked(True)
+        self.source.group.button(self.pages.currentIndex()).setChecked(True)
+
+    def _show_mode(self, i):
+        sync = i == 1
+        self.mode_seg.group.button({1: 0, 0: 1, 2: 2}[i]).setChecked(True)
+        self.grain.setVisible(sync)
+        self.preview_btn.setVisible(sync)
+        words = bool(self.mode.currentData())
+        self.grain.group.button(int(words)).setChecked(True)
+        self.mode_hint.setText({0: "Fix typos or paste new lyrics. Lines you don't change keep their times.",
+                                2: "The lyrics as they're saved. Edit with care."}.get(
+            i, "Press Enter as each word starts." if words else "Press Enter as each line starts."))
+        self.tap_btn.setText(("Word" if words else "Line") + " starts now")
+        self.tap_btn.setToolTip(f"The next {'word' if words else 'line'} starts now (Enter)")
+
+    def _restyle(self):
+        """The line colours are set when the table is filled: fill it again in the new theme's."""
+        self._fill_table()
+        self.timeline.update()
+        self.preview.update()
+
+    def _preview_toggled(self, on):
+        self.preview.setVisible(on)
+        SETTINGS["lyrics_preview"] = on
+
+    def _fill_more(self):
+        m = self.more_menu
+        m.clear()
+        has = self.track is not None
+        for text, fn, ok in (("Shift all times…", self.shift_all, has), ("Clear all times", self.clear_times, has),
+                             ("Lyrics files…  (.lrc ↔ in the song)", self.move_files, self.files_btn.isEnabled()),
+                             ("Remove this song's lyrics", self.remove, has and self.remove_btn.isEnabled())):
+            a = m.addAction(text, fn)
+            a.setEnabled(ok)
+        m.addSeparator()
+        head = m.addAction("Save to")
+        head.setEnabled(False)
+        for i, (key, text) in enumerate(lyrics.SAVE_MODES.items()):
+            a = m.addAction(text, lambda i=i: self.save_mode.setCurrentIndex(i))
+            a.setCheckable(True)
+            a.setChecked(self.save_mode.currentIndex() == i)
 
     # ------------------------------------------------------------ track list
 
@@ -383,6 +631,8 @@ class LyricsPage(Page):
     def _track_selected(self):
         sel = selected_tracks(self.view, self.proxy, self.model)
         new = sel[0] if sel else None
+        if new is not None:
+            self.pages.setCurrentIndex(0)           # a song picked on "Found online" opens in the editor
         if new is None or (self.track and new.path == self.track.path):
             return      # (filtered out of view: keep editing it)
         if not self._confirm_discard():
@@ -423,6 +673,7 @@ class LyricsPage(Page):
             w.setEnabled(track is not None)
         if self.publish_btn.text() != "Share…":     # still sharing the previous song
             self.publish_btn.setEnabled(False)
+        self.art.setPixmap(_rounded((tags.get_picture(track.path) or (None,))[0] if track else None, 56, 14))
         if track is None:
             self.song_title.setText("Pick a song")
             self.song_sub.setText("Choose a song on the left to write or sync its lyrics.")
@@ -600,6 +851,7 @@ class LyricsPage(Page):
         self.timeline.set_words(on)
         self._fill_table()
         self._say_next()
+        self._show_mode(self.tabs.currentIndex())
 
     # ------------------------------------------------------------------ table
 
@@ -749,6 +1001,14 @@ class LyricsPage(Page):
             self.timeline.update()
             self._say_next()
 
+    def _row_clicked(self, r, _col):
+        """A click on a line puts the playhead where it starts (playing on from there if it was playing)."""
+        if r < len(self._rows):
+            line, b = self._rows[r]
+            start = (b or line).start
+            if start is not None and self.song is not None:
+                self.seek(start)
+
     def _timeline_clicked(self, line):
         r = self._row_of(line)
         if r is None:
@@ -802,7 +1062,7 @@ class LyricsPage(Page):
             self.player.toggle()
 
     def _play_state(self, playing):
-        self.play_btn.setIcon(icons.icon("pause" if playing else "play", "#ffffff"))
+        self.play_btn.setIcon(icons.themed("pause" if playing else "play", "BG", None, 16))
         if playing:
             self.timer.start()
         else:
@@ -1228,6 +1488,9 @@ class LyricsPage(Page):
     def _review_title(self):
         n = self.review.to_check()
         self.pages.setTabText(1, f"Added online ({n} to check)" if n else "Added online")
+        if hasattr(self, "source"):
+            self.source.group.button(1).setText(f"Found online · {n}" if n else "Found online")
+            self.source.setToolTip("Lyrics found online for many songs at once: check them, or undo")
 
     def find_many(self):
         tracks = self.shown_tracks()

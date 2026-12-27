@@ -278,3 +278,51 @@ def test_library_lyrics_and_cover(window, qapp, tmp_path, monkeypatch):
     assert not page.panel.use_cover_btn.isHidden()
     page.panel.save_cover()
     assert tags.get_picture(song) and page.panel.use_cover_btn.isHidden()
+
+
+def test_lyrics_page_writes_syncs_and_saves(window, qapp, tmp_path):
+    from musictools.core import lyrics
+    from musictools.ui.pages.lyrics import LyricsPage
+    _, lib = _library_window(window, qapp, tmp_path, n=2)
+    page = window.go(LyricsPage)
+    assert wait(qapp, lambda: len(page.model.tracks) == 2)
+    song = sorted(lib.rglob("*.flac"))[0]
+    page.open_path(song)
+    assert page.track.path == song and page.song_title.text() == "Song 1"
+    assert page.tabs.currentIndex() == 0 and page.mode_seg.group.checkedId() == 1     # no lyrics: Edit text
+
+    page.text.setPlainText("First line\nSecond line")
+    page._flush()
+    assert page.dirty and page.save_btn.isEnabled() and page.song_title.text().startswith("●")
+    page.mode_seg.set(0)                                        # Sync
+    assert page.tabs.currentIndex() == 1 and page.table.rowCount() == 2 and not page.grain.isHidden()
+    page.grain.set(1)
+    assert page.mode.currentData() is True and page.tap_btn.text() == "Word starts now"
+    page.grain.set(0)
+    assert page.save()
+    assert "First line" in lyrics.load(song)[0] and not page.dirty
+
+    # the More… menu: where lyrics are saved
+    page._fill_more()
+    texts = [a.text() for a in page.more_menu.actions()]
+    assert "Shift all times…" in texts and "Save to" in texts
+    next(a for a in page.more_menu.actions() if a.text() == lyrics.SAVE_MODES["file"]).trigger()
+    assert SETTINGS["lyrics_save"] == "file"
+
+    # the chips filter the songs, and one shows the songs found online
+    page._pick_filter("none")
+    assert page.proxy.rowCount() == 1 and page.chips["none"].isChecked()
+    assert "review" not in page.chips                          # "Found online" is a tab, not a filter
+    page.source.set(1)
+    assert page.pages.currentIndex() == 1
+    page.open_path(song)
+    assert page.pages.currentIndex() == 0 and page.source.group.checkedId() == 0
+
+    # a click on a timed line puts the playhead at its start
+    page.mode_seg.set(0)
+    assert wait(qapp, lambda: page.song is not None, timeout=10)
+    page.doc.lines[1].start = 0.6
+    page._fill_table()
+    page.seek(0.0)
+    page._row_clicked(page._row_of(page.doc.lines[1]), 4)
+    assert abs(page.player.position() - 0.6) < 0.05
