@@ -262,6 +262,7 @@ class Deletions:
                 return None
             it["state"], it["decided"] = ("approved" if approve else "refused"), time.time()
             self._save()
+        trashed = []
         if approve:
             library, opus = _roots(library, opus)
             base = Path(library if it["root"] == "library" else opus)
@@ -276,10 +277,19 @@ class Deletions:
                 for p in [path, *extra]:
                     side = lyrics.sidecar(p)
                     for q in (p, side):
-                        if q.exists():
-                            self.trash(q)
+                        if q.exists() and self.trash(q) is not False:
+                            trashed.append(str(q))
                 _remove_empty_parents(path.parent, base)
-        return dict(it)
+        return {**it, "trashed": trashed}
+
+    def reopen(self, ids):
+        """Undo a decision: the requests wait for one again (their files were put back first)."""
+        with self._lock:
+            for it in self.items:
+                if it["id"] in ids and it["state"] in ("approved", "refused"):
+                    it["state"] = "waiting"
+                    it.pop("decided", None)
+            self._save()
 
     def forget(self, device):
         """A device was unpaired: its waiting requests go."""

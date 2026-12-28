@@ -23,8 +23,12 @@ def window(tmp_path, monkeypatch, qapp):
     monkeypatch.setattr(Settings, "path", tmp_path / "settings.json")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     saved = dict(SETTINGS)
+    from musictools.core import undo
     from musictools.ui import theme, update_dialog
     monkeypatch.setattr(update_dialog, "check_on_startup", lambda win: None)
+    monkeypatch.setattr(undo, "_LOG", undo.UndoLog(tmp_path / "undo"))      # each test its own undo log
+    (tmp_path / "data").mkdir(exist_ok=True)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))          # and its own trash
     theme.apply(qapp, "dark", "violet", write_dir=tmp_path)
     from musictools.ui.main_window import MainWindow
     win = MainWindow()
@@ -221,10 +225,26 @@ def test_library_edits_the_selected_songs(window, qapp, tmp_path):
     assert [t.path for t in page.panel.tracks] == [first] and page.panel.name.text() == "Song 1"
     page.panel.fields["genre"].setText("Jazz")
     page.panel._dirty(page.panel.fields["genre"])
-    assert page.panel.save_btn.isEnabled()
-    page.panel.save_tags()
+    page.panel.fields["genre"].editingFinished.emit()          # Enter, or leaving the field: saved
     assert read_track(first).tag("genre") == "Jazz"
-    assert not page.panel.save_btn.isEnabled()                 # saved: nothing waiting any more
+    assert not page.panel.changes()                            # nothing waiting any more
+    toast = window.undoer.toast
+    assert not toast.isHidden() and "genre" in toast.text.text() and not toast.action.isHidden()
+    toast.action.click()                                       # Undo
+    assert wait(qapp, lambda: read_track(first).tag("genre") != "Jazz")
+    assert "Undone" in toast.text.text()
+    page.panel.fields["genre"].setText("Jazz")
+    page.panel._dirty(page.panel.fields["genre"])
+    page.panel.save_tags()
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    qapp.sendEvent(window, QKeyEvent(QEvent.KeyPress, Qt.Key_Z, Qt.ControlModifier))      # Ctrl+Z
+    qapp.sendEvent(window, QKeyEvent(QEvent.KeyRelease, Qt.Key_Z, Qt.ControlModifier))
+    qapp.sendEvent(window, QKeyEvent(QEvent.KeyRelease, Qt.Key_Control, Qt.NoModifier))
+    assert wait(qapp, lambda: read_track(first).tag("genre") != "Jazz")
+    page.panel.fields["genre"].setText("Jazz")
+    page.panel._dirty(page.panel.fields["genre"])
+    page.panel.save_tags()
 
     # many at once: a field that differs stays as it is, a changed one goes on all of them
     page.view.selectAll()
@@ -326,6 +346,7 @@ def test_lyrics_page_writes_syncs_and_saves(window, qapp, tmp_path):
     page.seek(0.0)
     page._row_clicked(page._row_of(page.doc.lines[1]), 4)
     assert abs(page.player.position() - 0.6) < 0.05
+    page.loaded_text = lyrics.serialize(page.doc)              # nothing unsaved: closing doesn't ask
 
 
 def test_devices_page_cards_removals_and_add_a_device(window, qapp, monkeypatch):
@@ -384,3 +405,38 @@ def test_devices_page_cards_removals_and_add_a_device(window, qapp, monkeypatch)
     assert dlg.pages.currentIndex() == 2 and "New laptop is connected" in dlg.done_title.text()
     dlg.reject()
     assert s.pairing is None
+
+
+def test_device_removal_is_undone_from_the_trash(window, qapp, tmp_path):
+    from musictools.core import undo
+    from musictools.ui.pages.phone import PhonePage
+    page, lib = _library_window(window, qapp, tmp_path, 1)
+    song = next(lib.rglob("*.flac"))
+    devices = window.page(PhonePage).app
+    s = devices.server
+    s.registry.add("b" * 32, "Laptop", "pc")
+    s.deletions.request("b" * 32, "Laptop", "library", song.relative_to(lib).as_posix(), "0" * 64)
+    item = s.deletions.waiting()[0]
+    devices.decide([item["id"]], True)                         # at once, no question
+    assert not song.exists() and "moved to the trash" in window.undoer.toast.text.text()
+    window.undoer.undo()
+    assert song.exists()                                       # back from the trash
+    assert [w["id"] for w in s.deletions.waiting()] == [item["id"]]      # and the request waits again
+    devices.decide([item["id"]], False)                        # keep: undoable too
+    assert not s.deletions.waiting()
+    window.undoer.undo()
+    assert s.deletions.waiting() and undo.log().latest() is None
+    assert window.undoer.recent.rows.count() >= 2              # listed in Activity
+
+
+def test_review_sheet_ticks_and_counts(window, qapp):
+    from musictools.ui.review import ReviewSheet
+    rows = [((f"a{i}", f"b{i}"), i) for i in range(4)]
+    sheet = ReviewSheet(window, "Sort", "text", ["Now", "Becomes"], rows, "Move")
+    assert sheet.go.text() == "Move 4 files"
+    from PySide6.QtCore import Qt
+    sheet.table.item(1, 0).setCheckState(Qt.Unchecked)
+    assert sheet.go.text() == "Move 3 files" and sheet.chosen() == [0, 2, 3]
+    sheet._tick_all(False)
+    assert not sheet.go.isEnabled()
+    sheet.reject()

@@ -101,6 +101,21 @@ def plan_flatten(target):
     return sorted(p for p in target.rglob("*") if p.is_file() and p.parent != target)
 
 
+def plan_flatten_moves(target):
+    """(moves, skipped) for flattening: [(file in a subfolder, where it goes)], and the files left where they are
+    because a file of that name is (or would be) in the folder already."""
+    target = Path(target)
+    taken = {p.name.lower() for p in target.iterdir() if p.is_file()}
+    moves, skipped = [], []
+    for f in plan_flatten(target):
+        if f.name.lower() in taken:
+            skipped.append(f)
+            continue
+        taken.add(f.name.lower())
+        moves.append((f, target / f.name))
+    return moves, skipped
+
+
 def flatten(ctx, target, dry=False):
     """Move every file in subfolders up into target, then remove empty subfolders (was flattenplaylist.fish)."""
     target = Path(target)

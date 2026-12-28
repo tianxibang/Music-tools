@@ -378,6 +378,13 @@ class ActivityPanel(QFrame):
         lay.addWidget(self.log, 1)
         self.hide()
 
+    def add_changes(self, widget):
+        """The list of recent changes (with Undo), above what ran."""
+        lay = self.layout()
+        i = lay.indexOf(self.hist_head)
+        lay.insertWidget(i, label("Changes", "sectionLabel"))
+        lay.insertWidget(i + 1, widget)
+
     def _details(self, on):
         self.log.setVisible(on)
         self.details_btn.setText("Hide details" if on else "Show details")
@@ -514,6 +521,6 @@ class ActivityBar(QWidget):
     def place_panel(self):
         host = self.overlay_parent
         w = min(620, host.width() - 32)
-        h = min(host.height() - 40, 520 if self.panel.log.isVisible() else 340)
+        h = min(host.height() - 40, 640 if self.panel.log.isVisible() else 480)
         pos = self.mapTo(host, self.rect().topRight())
         self.panel.setGeometry(pos.x() - w - 12, pos.y() - h - 8, w, h)

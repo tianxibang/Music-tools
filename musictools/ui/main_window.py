@@ -184,6 +184,10 @@ class MainWindow(QMainWindow):
         col.addWidget(self.stack, 1)
         self.activity = ActivityBar(self.jobs, main)
         col.addWidget(self.activity)
+        from .undo_ui import Undoer
+        self.undoer = Undoer(self, main, self.activity)
+        self.activity.panel.add_changes(self.undoer.recent)
+        self.undoer.after["reopen"] = lambda ids: self.page(phone.PhonePage).app.reopen(ids)
         lay.addWidget(main, 1)
         self.setCentralWidget(root)
         self.show_page(0)
@@ -235,6 +239,17 @@ class MainWindow(QMainWindow):
         side.pageChosen.connect(self.show_page)
         side.searchClicked.connect(lambda: self.palette.open_())
         return side
+
+    def keyPressEvent(self, e):
+        # Ctrl+Z that no text box or editor took: undo the last change to the library
+        if e.matches(QKeySequence.Undo):
+            self.undoer.undo()
+            return
+        super().keyPressEvent(e)
+
+    def changed(self, entry, text=None):
+        """A page changed the library: say so, with Undo when entry (from core.undo) can be taken back."""
+        self.undoer.changed(entry, text)
 
     def show_page(self, idx):
         self.sidebar.select(idx)

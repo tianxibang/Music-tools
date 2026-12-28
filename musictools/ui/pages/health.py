@@ -315,7 +315,7 @@ class HealthPage(Page):
         if dlg.exec() != QDialog.Accepted:
             return
         library, opus = SETTINGS.library, SETTINGS.opus
-        trashed, failed = set(), []
+        trashed, failed, copies = set(), [], []
         for path in dlg.chosen():
             if not _trash(path):
                 failed.append(path)
@@ -328,6 +328,7 @@ class HealthPage(Page):
             except ValueError:
                 copy = None
             if copy and copy.exists():
+                copies.append(copy)
                 if _trash(copy):
                     self.log.append(f"Moved to trash: {copy}")
                 else:
@@ -336,6 +337,9 @@ class HealthPage(Page):
             self.log.append(f"Couldn't move to trash: {path}", "error")
         if not trashed:
             return
+        from ...core import undo
+        self.win.changed(undo.log().trashed(f"Moved {plural(len(trashed), 'duplicate')} to the trash",
+                                            sorted(trashed) + [c for c in copies if not c.exists()]))
         if changed := playlists.drop(library, trashed):
             playlists.export(Context(), library, opus)
             self.log.append(f"Removed them from {plural(changed, 'playlist')}.")

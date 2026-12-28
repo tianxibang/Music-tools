@@ -241,6 +241,30 @@ def set_picture(path, data, mime="image/jpeg"):
         raise ValueError(f"Can't embed art in {ext} files")
 
 
+def remove_picture(path):
+    """Take the embedded cover out of a file (for undoing a cover on a song that had none)."""
+    path = Path(path)
+    ext = path.suffix.lower()
+    if ext == ".flac":
+        m = FLAC(path)
+        m.clear_pictures()
+        m.save()
+    elif ext in (".opus", ".ogg"):
+        m = mutagen.File(path)
+        if m.tags is not None and "metadata_block_picture" in m.tags:
+            del m.tags["metadata_block_picture"]
+            m.save()
+    elif ext == ".mp3":
+        t = ID3(path)
+        t.delall("APIC")
+        t.save()
+    elif ext in (".m4a", ".mp4", ".aac"):
+        m = MP4(path)
+        if m.tags is not None and "covr" in m.tags:
+            del m.tags["covr"]
+            m.save()
+
+
 def image_mime(data):
     return "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
 

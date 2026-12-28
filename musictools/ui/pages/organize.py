@@ -2,11 +2,11 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QComboBox, QGridLayout, QMessageBox, QRadioButton, QTabWidget, QWidget
 
-from ...core import library, organize
+from ...core import library, organize, undo
 from ...core.util import SETTINGS, human_duration, human_size, plural
 from ..main_window import Page
 from ..widgets import (BarList, Card, FormGrid, LogPanel, PathPicker, StatCard, Toggle, button, hbox, label, vbox)
-from .tags import preview_table
+from ..review import review
 
 SORT_PRESETS = ["{albumartist}/{album}/{track:02} - {title}", "{albumartist}/{year} - {album}/{track:02} - {title}",
                 "{artist}/{title}", "{genre}/{artist} - {title}", "{year}/{artist} - {title}"]
@@ -101,18 +101,11 @@ class OrganizePage(Page):
                                        "re-converting and the phone sync just moves files.")
         self.mode_copy.toggled.connect(self._sorter_mode)
         self._sorter_mode()
-        preview = button("Preview", icon="eye")
-        preview.clicked.connect(self.sort_preview)
-        self.sort_apply = button("Apply", "primary", "check")
-        self.sort_apply.clicked.connect(self.sort_run)
-        self.sort_apply.setEnabled(False)
-        self.lock(preview)
-        self.sort_table = preview_table(["Current", "New location"])
-        self.sort_table.setMinimumHeight(220)
+        go = self.lock(button("Sort…", "primary", "folder", "Shows every file that would move before anything "
+                                                             "does"))
+        go.clicked.connect(self.sort_preview)
         self.sort_summary = label("", "muted")
-        self.moves = []
-        w.setLayout(vbox(form, hbox(preview, self.sort_apply, self.sort_summary, None), self.sort_table,
-                         spacing=12, margins=(0, 14, 0, 0)))
+        w.setLayout(vbox(form, hbox(go, self.sort_summary, None), None, spacing=12, margins=(0, 14, 0, 0)))
         return w
 
     def _sorter_mode(self):
@@ -138,33 +131,35 @@ class OrganizePage(Page):
         self.jobs.start("Planning sort", job, log=self.log, on_done=lambda m: self._show_moves(m, src, dest))
 
     def _show_moves(self, moves, src, dest):
-        self.moves = moves or []
-        from PySide6.QtWidgets import QTableWidgetItem
-        self.sort_table.setRowCount(min(len(self.moves), 2000))
-        for r, (a, b) in enumerate(self.moves[:2000]):
-            self.sort_table.setItem(r, 0, QTableWidgetItem(a.relative_to(src).as_posix()))
-            self.sort_table.setItem(r, 1, QTableWidgetItem(b.relative_to(dest).as_posix()))
-        self.sort_summary.setText(f"{plural(len(self.moves), 'file')} would be {'copied' if self.mode_copy.isChecked() else 'moved'}."
-                                  if self.moves else "Everything is already where the pattern puts it.")
-        self.sort_apply.setEnabled(bool(self.moves))
-        self.log.append(self.sort_summary.text())
-
-    def sort_run(self):
-        if not self.moves:
-            return
+        moves = moves or []
         copy = self.mode_copy.isChecked()
-        src = Path(self.sort_src.text())
+        if not moves:
+            self.sort_summary.setText("Everything is already where the pattern puts it.")
+            return
+        self.sort_summary.setText("")
+        chosen = review(self, "Copy into the pattern" if copy else "Sort by the pattern",
+                        f"{plural(len(moves), 'file')} {'get copied to' if copy else 'move to'} the place the pattern "
+                        f"“{self.sort_tpl.currentText()}” gives them.",
+                        ["Now", "Becomes"], [((a.relative_to(src).as_posix(), b.relative_to(dest).as_posix()), (a, b))
+                                             for a, b in moves],
+                        "Copy" if copy else "Move", undoable=not copy)
+        if chosen:
+            self.sort_run(chosen, src, copy)
+
+    def sort_run(self, moves, src, copy):
         is_library = src.resolve() == SETTINGS.library.resolve()
         mirror = not copy and is_library and self.sort_mirror.isChecked()
-        if QMessageBox.question(self, "Sorter", f"{'Copy' if copy else 'Move'} {plural(len(self.moves), 'file')}?") \
-                != QMessageBox.Yes:
-            return
-        moves = self.moves
-        self.moves = []
-        self.sort_apply.setEnabled(False)
         args = (SETTINGS.library, SETTINGS.opus) if mirror else (None, None)
-        self.jobs.start("Sorting", organize.apply_moves, moves, copy, *args, log=self.log,
-                        on_done=lambda _: self.store.reload() if is_library else None)
+
+        def done(moved):
+            if is_library:
+                self.store.reload()
+            if moved and not copy:
+                self.win.changed(undo.log().moves(f"Sorted {plural(len(moved), 'file')} by the pattern", moved))
+            elif moved:
+                self.win.changed(None, f"Copied {plural(len(moved), 'file')}")
+
+        self.jobs.start("Sorting", organize.apply_moves, moves, copy, *args, log=self.log, on_done=done)
 
     # --- flatten
 
@@ -172,9 +167,8 @@ class OrganizePage(Page):
         w = QWidget()
         form = FormGrid()
         self.flat_path = form.add("Folder", PathPicker(SETTINGS["flatten"]))
-        self.flat_dry = Toggle("Dry run — only show what would happen")
-        form.add("", self.flat_dry)
-        go = self.lock(button("Flatten", "primary", "folder"))
+        go = self.lock(button("Flatten…", "primary", "folder", "Shows every file that would move before anything "
+                                                                 "does"))
         go.clicked.connect(self.flatten)
         w.setLayout(vbox(label("Moves every file in the folder's subfolders up into the folder itself, then removes "
                                "the empty subfolders. Files whose name already exists are skipped, never "
@@ -187,19 +181,36 @@ class OrganizePage(Page):
         if not self.flat_path.text() or not target.is_dir():
             QMessageBox.warning(self, "Flatten", "Pick an existing folder first.")
             return
-        dry = self.flat_dry.isChecked()
-        n = len(organize.plan_flatten(target))
-        if not n:
-            self.log.append("No files in subfolders — nothing to do.", "ok")
+        moves, skipped = organize.plan_flatten_moves(target)
+        if not moves:
+            QMessageBox.information(self, "Flatten", "No files in subfolders, or every name is taken already: "
+                                    "nothing to move." if not skipped else
+                                    f"{plural(len(skipped), 'file')} in subfolders, but a file of each name is in "
+                                    "the folder already: nothing to move.")
             return
-        if target.resolve() in (Path.home().resolve(), SETTINGS.library.parent.resolve()) and not dry:
-            if QMessageBox.warning(self, "Flatten", f"{target} looks like a top-level folder. Really move "
-                                   f"{n} files out of all its subfolders?", QMessageBox.Yes | QMessageBox.No) \
-                    != QMessageBox.Yes:
-                return
-        elif not dry and QMessageBox.question(self, "Flatten", f"Move {plural(n, 'file')} from the subfolders of\n{target}\n"
-                                              "into that folder?") != QMessageBox.Yes:
+        top = target.resolve() in (Path.home().resolve(), SETTINGS.library.resolve(),
+                                   SETTINGS.library.parent.resolve())
+        text = f"Every file in the subfolders of {target} moves up into it; the empty subfolders go."
+        if top:
+            text = f"⚠ {target} looks like a top-level folder. " + text
+        if skipped:
+            text += f" {plural(len(skipped), 'file')} stay where they are: a file of that name is there already."
+        chosen = review(self, "Flatten the folder", text, ["Now", "Becomes"],
+                        [((a.relative_to(target).as_posix(), b.name), (a, b)) for a, b in moves], "Move",
+                        danger=top)
+        if not chosen:
             return
         SETTINGS["flatten"] = str(target)
         SETTINGS.save()
-        self.jobs.start("Flattening", organize.flatten, target, dry, log=self.log)
+
+        def job(ctx):
+            done = organize.apply_moves(ctx, chosen)
+            organize.remove_empty_dirs(target)
+            return done
+
+        def done(moved):
+            if moved:
+                self.win.changed(undo.log().moves(f"Flattened {plural(len(moved), 'file')} into {target.name}",
+                                                  moved))
+
+        self.jobs.start("Flattening", job, log=self.log, on_done=done)

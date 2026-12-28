@@ -417,6 +417,15 @@ QPushButton#choice:focus {{ border: 2px solid {ACCENT_HI}; }}
 QPushButton[kind="link"] {{ background: transparent; color: {ACCENT_HI}; padding: 2px 4px; font-weight: 600; }}
 QPushButton[kind="link"]:hover {{ text-decoration: underline; }}
 
+/* ---- Toast (what just changed, with Undo) ---- */
+#toast {{ background: {MENU}; border: 1px solid {BORDER}; border-radius: 14px; }}
+#toast QLabel {{ background: transparent; }}
+#toastText {{ font-weight: 500; }}
+QPushButton#toastAction {{ background: transparent; color: {ACCENT_HI}; font-weight: 650; padding: 6px 12px; border-radius: 9px; }}
+QPushButton#toastAction:hover {{ background: {HOVER}; }}
+QPushButton#toastClose {{ background: transparent; color: {MUTED}; padding: 6px 10px; border-radius: 9px; }}
+QPushButton#toastClose:hover {{ background: {HOVER}; }}
+
 /* ---- Devices ---- */
 #deviceIcon {{ background: {RAISED}; border-radius: 14px; }}
 #deviceName {{ font-size: {SIZE['heading'] - 1}pt; font-weight: 650; }}

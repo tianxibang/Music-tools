@@ -782,11 +782,10 @@ class HomePage(Page):
         server = self._server()
         if server is None:
             return
-        for it in items:
-            server.decide_deletion(it["id"], approve)
+        from .phone import PhonePage
+        self.win.page(PhonePage).app.decide([it["id"] for it in items], approve)
         self._mark(key, f"{plural(len(items), 'song')} moved to the trash" if approve
                    else "Kept · the device gets them back at its next sync")
-        self.store.reload()
 
     def _make_copies(self):
         from .convert import ConvertPage

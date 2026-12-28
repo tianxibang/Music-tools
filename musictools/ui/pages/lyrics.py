@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication
                                QStyledItemDelegate, QTableView, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
                                QWidget, QWidgetAction)
 
-from ...core import lyrics, tags
+from ...core import lyrics, tags, undo
 from ...core.jobs import EXCLUSIVE
 from ...core.util import SETTINGS, human_duration, plural
 from .. import audio, icons, theme
@@ -1455,6 +1455,7 @@ class LyricsPage(Page):
         text = lyrics.serialize(self.doc)
         path = self.track.path
         try:
+            snap = undo.snapshot_lyrics(path)
             self._write(path, text, self.loaded_text)
         except Exception as e:
             QMessageBox.warning(self, "Lyrics", f"Couldn't save the lyrics:\n{e}")
@@ -1465,9 +1466,16 @@ class LyricsPage(Page):
         self.store.reread([path])
         self._update_title()
         kind = lyrics.KIND_LABELS[self.doc.kind].lower()
-        self.win.statusBar().showMessage(f"Saved the lyrics of {self.track.title}" +
-                                         (f" ({kind})" if self.doc.kind else " (removed)"), 4000)
+        title = (f"Saved the lyrics of “{self.track.title}” ({kind})" if self.doc.kind else
+                 f"Removed the lyrics of “{self.track.title}”")
+        self.win.changed(undo.log().add("lyrics", title, [snap]))
         return True
+
+    def after_undo(self, entry):
+        """An undo changed this song's lyrics: show them as they are now (unless there are unsaved edits)."""
+        if entry["kind"] == "lyrics" and self.track and not self.dirty and \
+                any(i["path"] == str(self.track.path) for i in entry["items"]):
+            self._set_track(self.track)
 
     def _save_from_review(self, path, text, what):
         """"Use this match" / "Undo" in the Added online tab."""
@@ -1476,6 +1484,7 @@ class LyricsPage(Page):
         if self.track and self.track.path == path and not self._confirm_discard():
             return
         try:
+            snap = undo.snapshot_lyrics(path)
             self._write(path, text, lyrics.load(path)[0])
         except Exception as e:
             QMessageBox.warning(self, "Lyrics", f"Couldn't save the lyrics:\n{e}")
@@ -1483,7 +1492,7 @@ class LyricsPage(Page):
         self.store.reread([path])
         if self.track and self.track.path == path:
             self._set_track(self.track)
-        self.win.statusBar().showMessage(f"{what}: {path.stem}", 4000)
+        self.win.changed(undo.log().add("lyrics", f"{what}: {path.stem}", [snap]))
 
     def _review_title(self):
         n = self.review.to_check()

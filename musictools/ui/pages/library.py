@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QDialog, QFileDi
                                QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout,
                                QWidget)
 
-from ...core import convert, lyrics, organize, overview, tags
+from ...core import convert, lyrics, organize, overview, tags, undo
 from ...core.jobs import EXCLUSIVE
 from ...core.util import SETTINGS, export_path_for, human_duration, human_size, plural
 from .. import icons, theme
@@ -552,21 +552,12 @@ class SidePanel(QFrame):
         for key in tags.FIELDS:
             edit = QLineEdit()
             edit.textEdited.connect(lambda _t, e=edit: self._dirty(e))
-            edit.returnPressed.connect(self.save_tags)
+            edit.editingFinished.connect(self.save_tags)        # Enter, or leaving the field
             form.add(tags.FIELD_LABELS[key], edit)
             self.fields[key] = edit
         lay.addWidget(form)
         self.tags_note = label("", "hint", wrap=True)
         lay.addWidget(self.tags_note)
-        row = QHBoxLayout()
-        self.revert_btn = button("Revert", "ghost")
-        self.revert_btn.clicked.connect(lambda: self.show_tracks(self.tracks))
-        self.save_btn = button("Save", "primary", "check", "Save (Enter or Ctrl S)")
-        self.save_btn.clicked.connect(self.save_tags)
-        row.addStretch(1)
-        row.addWidget(self.revert_btn)
-        row.addWidget(self.save_btn)
-        lay.addLayout(row)
         lay.addStretch(1)
         return w
 
@@ -818,14 +809,10 @@ class SidePanel(QFrame):
         return {k: e.text().strip() for k, e in self.fields.items() if e.property("dirty")}
 
     def _update_tag_buttons(self):
-        n = len(self.changes())
-        self.save_btn.setEnabled(bool(n and self.tracks))
-        self.revert_btn.setEnabled(bool(n))
         many = len(self.tracks) > 1
-        self.tags_note.setText(
-            (f"{plural(n, 'change')} not saved yet · Enter saves" if n else
-             "Fields showing “(multiple values)” differ between the songs and are left as they are."
-             if many else ""))
+        self.tags_note.setText("Changes save when you press Enter or leave the field; Ctrl+Z takes them back."
+                               + (" Fields showing “(multiple values)” differ between the songs and stay as they are "
+                                  "unless you type something." if many else ""))
 
     def save_tags(self):
         changes = self.changes()
@@ -1191,7 +1178,8 @@ class LibraryPage(Page):
         from PySide6.QtCore import QItemSelectionModel
         flags = QItemSelectionModel.Rows | (QItemSelectionModel.Select if add else QItemSelectionModel.ClearAndSelect)
         self.view.selectionModel().select(idx, flags)
-        self.view.setCurrentIndex(idx) if not add else None
+        if not add:     # the cursor only: setCurrentIndex would toggle the row off while Ctrl is down
+            self.view.selectionModel().setCurrentIndex(idx, QItemSelectionModel.NoUpdate)
         self.view.scrollTo(idx, QAbstractItemView.PositionAtCenter)
 
     # --- writing
@@ -1203,9 +1191,13 @@ class LibraryPage(Page):
         follower = SETTINGS["role"] == "follower"
         mime = tags.image_mime(cover) if cover else None
 
+        log = undo.log()
+        before = {}
+
         def one(t):
             if changes:
                 old = dict(t.tags)
+                before[t.path] = old
                 organize.save_tags(t.path, changes, lib, opus)
                 if follower:
                     self.win.follower.record_tag_edit(t.path, old, changes)
@@ -1220,12 +1212,26 @@ class LibraryPage(Page):
 
         what = ", ".join(tags.FIELD_LABELS[k].lower() for k in changes) + (" and cover" if changes and cover
                                                                             else "cover" if cover else "")
+        whose = f"“{tracks[0].title}”" if len(tracks) == 1 else plural(len(tracks), "song")
+        title = f"Changed the {what} of {whose}"
+
+        def note(old_covers):
+            entries = []
+            if changes and before:
+                entries.append(log.tags(title, before, changes))
+            if cover and old_covers:
+                entries.append(log.add("cover", title, *old_covers))
+            entries = [e for e in entries if e]
+            if len(entries) == 2:               # one change for the toast: undo both together
+                log.link(*entries)
+            return entries[0] if entries else None
         if len(tracks) <= QUICK and not self.jobs.busy:
             if not EXCLUSIVE.acquire(blocking=False):
                 QMessageBox.information(self, "Busy", "A job is running. Save when it's finished.")
                 return
             errors = []
             try:
+                old_covers = log.covers_before([t.path for t in tracks]) if cover else None
                 for t in tracks:
                     try:
                         one(t)
@@ -1236,27 +1242,32 @@ class LibraryPage(Page):
             self.covers.forget([t.path for t in tracks]) if cover else None
             self.store.reread([t.path for t in tracks])
             self.panel.show_tracks(self.panel.tracks)
+            entry = note(old_covers)
             if errors:
                 QMessageBox.warning(self, "Not everything was saved", "\n".join(errors[:10]))
-            else:
-                self.win.statusBar().showMessage(f"Saved the {what} of {plural(len(tracks), 'song')}.", 4000)
+            self.win.changed(entry, title)
             return
 
         def job(ctx):
-            for i, t in enumerate(tracks, 1):
-                ctx.check()
-                try:
-                    one(t)
-                except Exception as e:
-                    ctx.log(f"  {t.path.name}: {e}", "error")
-                ctx.progress(i, len(tracks), f"Saving {i} / {len(tracks)}")
-            ctx.log(f"Saved the {what} of {plural(len(tracks), 'song')}.", "ok")
+            old_covers = log.covers_before([t.path for t in tracks]) if cover else None
+            try:
+                for i, t in enumerate(tracks, 1):
+                    ctx.check()
+                    try:
+                        one(t)
+                    except Exception as e:
+                        ctx.log(f"  {t.path.name}: {e}", "error")
+                    ctx.progress(i, len(tracks), f"Saving {i} / {len(tracks)}")
+                ctx.log(f"Saved the {what} of {plural(len(tracks), 'song')}.", "ok")
+            finally:                            # what was written before a Cancel can be undone too
+                self._entry = note(old_covers)
             return [t.path for t in tracks]
 
         def done(paths):
-            self.covers.forget(paths or [])
-            self.store.reread(paths or [])
+            self.covers.forget([t.path for t in tracks])
+            self.store.reread([t.path for t in tracks])
             self.panel.show_tracks(self.panel.tracks)
+            self.win.changed(self._entry, title)
 
         self.jobs.start("Saving tags" if changes else "Saving the cover", job, log=self.log, on_done=done)
 
@@ -1266,6 +1277,7 @@ class LibraryPage(Page):
             return
         try:
             old, _ = lyrics.load(track.path)
+            snap = undo.snapshot_lyrics(track.path)
             if old.strip():
                 lyrics.backup(track.path, old, SETTINGS.library)
             lyrics.save(track.path, text, SETTINGS.get("lyrics_save", "embed"), SETTINGS.library, SETTINGS.opus)
@@ -1278,8 +1290,8 @@ class LibraryPage(Page):
             EXCLUSIVE.release()
         self.store.reread([track.path])
         self.panel.show_tracks(self.panel.tracks)
-        self.win.statusBar().showMessage(f"Saved the lyrics of {track.title}"
-                                         + (" (the old ones are backed up)" if old.strip() else ""), 5000)
+        title = f"Changed the lyrics of “{track.title}”" if text.strip() else f"Removed the lyrics of “{track.title}”"
+        self.win.changed(undo.log().add("lyrics", title, [snap]))
 
     def rename(self):
         dlg = RenameDialog(self, self.selected(), self.store.tracks)
@@ -1287,8 +1299,13 @@ class LibraryPage(Page):
             return
         SETTINGS["rename_template"] = dlg.template.currentText()
         SETTINGS.save()
+        def done(moved):
+            self.store.reload()
+            if moved:
+                self.win.changed(undo.log().moves(f"Renamed {plural(len(moved), 'song')}", moved))
+
         self.jobs.start("Renaming", organize.apply_moves, dlg.moves, False, SETTINGS.library, SETTINGS.opus,
-                        log=self.log, on_done=lambda _: self.store.reload())
+                        log=self.log, on_done=done)
 
     def parse(self):
         dlg = ParseDialog(self, self.selected(), self.store.tracks)
@@ -1298,12 +1315,15 @@ class LibraryPage(Page):
         lib, opus = SETTINGS.library, SETTINGS.opus
         follower = SETTINGS["role"] == "follower"
 
+        before = []
+
         def job(ctx):
             for i, (t, diff) in enumerate(changes, 1):
                 ctx.check()
                 try:
                     old = dict(t.tags)
                     organize.save_tags(t.path, diff, lib, opus)
+                    before.append({"path": str(t.path), "old": {k: old.get(k, "") for k in diff}})
                     if follower:
                         self.win.follower.record_tag_edit(t.path, old, diff)
                 except Exception as e:
@@ -1312,7 +1332,12 @@ class LibraryPage(Page):
             ctx.log(f"Updated tags of {plural(len(changes), 'file')}.", "ok")
             return [t.path for t, _ in changes]
 
-        self.jobs.start("Tags from names", job, log=self.log, on_done=lambda p: self.store.reread(p or []))
+        def done(paths):
+            self.store.reread(paths or [])
+            self.win.changed(undo.log().add("tags", f"Tags from file names for {plural(len(before), 'song')}",
+                                            before))
+
+        self.jobs.start("Tags from names", job, log=self.log, on_done=done)
 
     def _find_covers(self):
         from .enhance import EnhancePage

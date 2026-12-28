@@ -1,10 +1,11 @@
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QMessageBox, QSpinBox, QComboBox
+from PySide6.QtWidgets import QSpinBox, QComboBox
 
-from ...core import convert
-from ...core.util import SETTINGS, plural
+from ...core import convert, undo
+from ...core.util import SETTINGS, plural, trash
 from ..main_window import Page
-from ..widgets import Card, FormGrid, LogPanel, Toggle, button, hbox, label
+from ..review import review
+from ..widgets import Card, FormGrid, LogPanel, button, hbox, label
 
 
 class ConvertPage(Page):
@@ -33,14 +34,13 @@ class ConvertPage(Page):
         form.add("Parallel jobs", self.jobs_spin)
         self.encoder = label("")
         form.add("Encoder", self.encoder)
-        self.dry = Toggle("Dry run — only show what would happen")
-        form.add("", self.dry)
         card.add(form)
 
         self.go = button("Convert", "primary", "play")
         self.go.clicked.connect(self.run)
-        self.prune = button("Find orphaned files", icon="trash",
-                            tip="Files in the export whose song was deleted or renamed, or that are converted now")
+        self.prune = button("Clean up leftover copies…", icon="trash",
+                            tip="Phone copies whose song was deleted or renamed, or that are made differently now. "
+                                "Shows them all before anything goes.")
         self.prune.clicked.connect(self.find_orphans)
         self.lock(self.go, self.prune)
         card.add(hbox(self.go, self.prune, None))
@@ -78,19 +78,43 @@ class ConvertPage(Page):
     def run(self):
         self._save()
         self.jobs.start("Converting", convert.convert, SETTINGS.library, SETTINGS.opus, SETTINGS["bitrate"],
-                        SETTINGS["jobs"], self.dry.isChecked(), log=self.log, on_done=lambda _: self.store.reload())
+                        SETTINGS["jobs"], False, log=self.log, on_done=lambda _: self.store.reload())
 
     def find_orphans(self):
-        def done(orphans):
-            if not orphans or self.dry.isChecked():
-                return
-            if QMessageBox.question(self, "Delete orphans", f"Delete these {plural(len(orphans), 'file')} from the export?") \
-                    == QMessageBox.Yes:
-                def delete(ctx):
-                    for o in orphans:
-                        o.unlink(missing_ok=True)
-                    ctx.log(f"Deleted {plural(len(orphans), 'file')}.", "ok")
-                self.jobs.start("Deleting orphans", delete, log=self.log)
+        opus = SETTINGS.opus
 
-        self.jobs.start("Finding orphans", convert.find_orphans, SETTINGS.library, SETTINGS.opus, log=self.log,
-                        on_done=done)
+        def found(orphans):
+            if not orphans:
+                self.win.changed(None, "No leftover phone copies")
+                return
+            chosen = review(self, "Leftover phone copies",
+                            "These files in the phone copies folder have no song in the library any more (it was "
+                            "removed or renamed), or the song is copied differently now. They go to the trash; "
+                            "your phone drops them at its next sync.",
+                            ["File"], [((o.relative_to(opus).as_posix(),), o) for o in orphans],
+                            "Move to the trash:", danger=True)
+            if not chosen:
+                return
+
+            def job(ctx):
+                gone = []
+                for i, o in enumerate(chosen, 1):
+                    ctx.check()
+                    if not o.exists() or trash(o):
+                        gone.append(o)
+                    else:
+                        ctx.log(f"  Couldn't move to the trash: {o}", "error")
+                    ctx.progress(i, len(chosen))
+                ctx.log(f"Moved {plural(len(gone), 'leftover copy', 'leftover copies')} to the trash.", "ok")
+                return gone
+
+            def done(gone):
+                if gone:
+                    self.win.changed(undo.log().trashed(
+                        f"Moved {plural(len(gone), 'leftover phone copy', 'leftover phone copies')} to the trash",
+                        gone))
+
+            self.jobs.start("Cleaning up leftover copies", job, log=self.log, on_done=done)
+
+        self.jobs.start("Finding leftover copies", convert.find_orphans, SETTINGS.library, opus, log=self.log,
+                        on_done=found)

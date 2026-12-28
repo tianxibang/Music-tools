@@ -217,18 +217,36 @@ class DevicesPage(Page):
         self.decide(ids, approve)
 
     def decide(self, ids, approve):
-        """Remove (approve) or keep the songs a device asked to remove."""
-        if approve and QMessageBox.question(
-                self, "Remove songs", f"Move {plural(len(ids), 'song')} to the trash, with their phone copies? "
-                                      f"Every device removes them too.") != QMessageBox.Yes:
+        """Remove (approve) or keep the songs a device asked to remove. Either can be undone: removed songs come
+        back from the trash and the request waits again; a kept request waits again."""
+        from ...core import undo
+        decided = [d for d in (self.server.decide_deletion(i, approve) for i in ids) if d]
+        if not decided:
             return
-        for i in ids:
-            self.server.decide_deletion(i, approve)
-        self.log.append(f"{'Removed' if approve else 'Kept'} {plural(len(ids), 'song')} a device asked to remove.",
-                        "ok")
+        n = plural(len(decided), "song")
+        who = decided[0]["device_name"]
+        log = undo.log()
+        if approve:
+            entry = log.trashed(f"Removed {n} {who} asked to remove", [p for d in decided for p in d["trashed"]])
+            if entry is None:   # the files were gone already: nothing to bring back, but the decision can be
+                entry = log.add("requests", f"Removed {n} {who} asked to remove", [d["id"] for d in decided])
+            text = f"{n} moved to the trash"
+        else:
+            entry = log.add("requests", f"Kept {n} {who} asked to remove", [d["id"] for d in decided])
+            text = f"Kept · {who} gets {'it' if len(decided) == 1 else 'them'} back"
+        entry["reopen"] = [d["id"] for d in decided]
+        log._save()
+        self.log.append(f"{'Removed' if approve else 'Kept'} {n} {who} asked to remove.", "ok")
         if approve:
             self.store.reload()
         self._refresh_changes()
+        self.win.changed(entry, text)
+
+    def reopen(self, ids):
+        """After an undo: the removal requests wait for a decision again."""
+        self.server.deletions.reopen(ids)
+        self._refresh_changes()
+        self._changed("deletions")
 
     # --- device cards
 
