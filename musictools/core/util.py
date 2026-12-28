@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Music Tools"
-APP_VERSION = "4.3"
+APP_VERSION = "4.3.90"            # 4.4 test builds; the 4.4 release replaces it
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 MUSIC = Path.home() / "Music"
 
