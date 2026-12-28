@@ -307,6 +307,8 @@ class HealthPage(Page):
         if self.jobs.busy:
             QMessageBox.information(self, "Busy", f"Wait for “{self.jobs.name}” to finish first.")
             return
+        if not self.tracks and self.store.loaded_once:      # not checked yet (opened from Home): the library
+            self.tracks = list(self.store.tracks)
         groups = health.duplicate_groups(self.tracks)
         if not groups:
             QMessageBox.information(self, "No duplicates", "No duplicates left to remove.")

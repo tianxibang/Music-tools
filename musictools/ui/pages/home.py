@@ -746,6 +746,13 @@ class HomePage(Page):
                 out.append(("copies", "phone", "accent", f"{plural(n, 'song')} without a phone copy",
                             "They're made in the background; the phone gets them at its next sync.",
                             [("Make them now", lambda _=False: self._make_copies(), "soft")]))
+            from ...core import health
+            if shared := health.shared_phone_copies(self.store.tracks):
+                names = " and ".join(f"“{t.path.name}”" for t in shared[0][:2])
+                out.append(("shared", "alert", "warn",
+                            f"{plural(sum(len(g) for g in shared), 'song')} would share one phone copy",
+                            f"{names}{' and others' if len(shared) > 1 else ''} · the phone gets only one: "
+                            "keep the better copy", [("Show duplicates", lambda _=False: self._duplicates(), "soft")]))
             if s["no_cover"]:
                 n = len(s["no_cover"])
                 example = s["no_cover"][0].title
@@ -753,6 +760,11 @@ class HomePage(Page):
                             f"“{example}”{' and others' if n > 1 else ''} · looked up online by album",
                             [("Find covers", lambda _=False: self._find_covers(), "soft")]))
         return out
+
+    def _duplicates(self):
+        from .health import HealthPage
+        page = self.win.go(HealthPage)
+        page.remove_duplicates()
 
     def _server(self):
         from .phone import PhonePage

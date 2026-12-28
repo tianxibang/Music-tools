@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from musictools.core import health, playlists
 from musictools.core.tags import Track
 
@@ -142,3 +144,42 @@ def test_copy_comparison_ignores_number_formats():
     found = dict(health.compare_copy(src, copy))
     assert "cut short" in found["Broken phone copy"]
     assert found["Outdated phone copy"] == "Synced lyrics, the source has word-synced ones"
+
+
+def test_the_same_file_in_two_formats_is_a_duplicate_even_without_tags():
+    """Song.flac and Song.m4a with no tags: the same song, and they'd make one phone copy between them."""
+    flac = Track(path=Path("/lib/100 Years.flac"), duration=298.4, bits=16, sample_rate=44100, size=2)
+    m4a = Track(path=Path("/lib/100 Years.m4a"), duration=298.4, bits=16, sample_rate=44100, size=1)
+    other = Track(path=Path("/lib/Other/100 Years.flac"), duration=200.0, size=1)    # another folder: not the same
+    [group] = health.duplicate_groups([flac, m4a, other])
+    assert {f.track.path.name: f.remove for f in group} == {"100 Years.flac": False, "100 Years.m4a": True}
+    assert [[t.path.name for t in g] for g in health.shared_phone_copies([flac, m4a, other])] == \
+        [["100 Years.flac", "100 Years.m4a"]]
+
+
+def test_lossless_audio_inside_an_m4a_has_its_length(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    from musictools.core.tags import read_track
+    path = tmp_path / "song.m4a"
+    r = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "sine=frequency=440:duration=4", "-c:a", "flac", "-strict", "experimental", "-f", "mp4",
+                        str(path)])
+    if r.returncode:
+        pytest.skip("this ffmpeg can't put FLAC in an .m4a")
+    import mutagen
+
+    from musictools.core import tags
+    real = tags._open_easy
+
+    def zero_length(p):                 # how mutagen reads some FLAC-in-.m4a files (made by other apps): 0 s long
+        m = real(p)
+        m.info.length = 0
+        return m
+    tags._open_easy, before = zero_length, tags._open_easy
+    try:
+        assert mutagen.File(path).info.length > 0 and abs(read_track(path).duration - 4) < 0.2
+    finally:
+        tags._open_easy = before

@@ -91,11 +91,41 @@ def _same_recording(a, b):
 
 
 def _song_groups(tracks):
+    """Files that are the same song: the same artist and title, or the same name in the same folder in another
+    format (Song.flac and Song.m4a: they'd also make the same phone copy, so the phone would get only one)."""
+    tracks = [t for t in tracks if not t.error]
+    parent = list(range(len(tracks)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    seen = {}
+    for i, t in enumerate(tracks):
+        keys = [("file", t.path.parent.as_posix().lower(), t.path.stem.lower())]
+        if t.artist and t.tag("title"):
+            keys.append(("tags", _norm(t.artist), _norm(t.tag("title"))))
+        for k in keys:
+            if k in seen:
+                parent[find(i)] = find(seen[k])
+            else:
+                seen[k] = i
     groups = {}
-    for t in tracks:
-        if t.artist and t.tag("title") and not t.error:
-            groups.setdefault((_norm(t.artist), _norm(t.tag("title"))), []).append(t)
+    for i, t in enumerate(tracks):
+        groups.setdefault(find(i), []).append(t)
     return [g for g in groups.values() if len(g) > 1]
+
+
+def shared_phone_copies(tracks):
+    """Songs whose names differ only in the format (Song.flac, Song.m4a): [[track, …], …]. They'd make the same
+    phone copy, so the phone gets only one of them."""
+    by_name = {}
+    for t in tracks:
+        if not t.error:
+            by_name.setdefault((t.path.parent.as_posix().lower(), t.path.stem.lower()), []).append(t)
+    return [g for g in by_name.values() if len(g) > 1]
 
 
 def duplicate_issues(tracks):

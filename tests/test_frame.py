@@ -166,6 +166,18 @@ def test_home_shows_the_library_and_what_needs_you(window, qapp, monkeypatch):
     home._lay_out(True)
     assert home.below_head.indexOf(home.numbers) == -1
 
+    # the same song twice in two formats: they'd share one phone copy, so Home says so and shows the duplicates
+    twin = Track(path=Path("/lib/a.m4a"), mtime=time.time(), size=5, duration=60, tags={})
+    monkeypatch.setattr(window.store, "tracks", tracks + [twin])
+    window.store.loaded_once = True
+    home.refresh_attention()
+    assert "2 songs would share one phone copy" in home.cards["shared"].title.text()
+    from musictools.ui.pages import health as health_page
+    shown = []
+    monkeypatch.setattr(health_page.DuplicatesDialog, "exec", lambda self: shown.append(self) or 0)
+    home.cards["shared"].buttons[0].click()
+    assert len(shown) == 1 and window.stack.currentWidget() is window.page(health_page.HealthPage)
+
 
 def test_a_cancelled_automatic_sync_isnt_started_again_at_once(window, monkeypatch):
     from musictools.ui.pages.phone import PhonePage

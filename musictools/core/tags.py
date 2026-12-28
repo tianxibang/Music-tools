@@ -80,6 +80,25 @@ def _open_easy(path):
     return mutagen.File(path, easy=True)
 
 
+def _probe_duration(path):
+    """A song's length from ffprobe (or ffmpeg's banner), for files mutagen reads as 0 seconds. 0 = unknown."""
+    import re
+
+    from .util import find_tool, run
+    if probe := find_tool("ffprobe"):
+        r = run([probe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+                timeout=30)
+        try:
+            return float(r.stdout.strip())
+        except ValueError:
+            pass
+    if ffmpeg := find_tool("ffmpeg"):
+        r = run([ffmpeg, "-nostdin", "-hide_banner", "-i", str(path)], timeout=30)
+        if m := re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", r.stderr):
+            return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
+    return 0
+
+
 def read_track(path):
     path = Path(path)
     st = path.stat()
@@ -91,6 +110,8 @@ def read_track(path):
             return t
         info = m.info
         t.duration = getattr(info, "length", 0) or 0
+        if not t.duration and path.suffix.lower() in (".m4a", ".mp4"):
+            t.duration = _probe_duration(path)     # FLAC or ALAC inside an .m4a: mutagen can't measure it
         t.sample_rate = getattr(info, "sample_rate", 0) or 0
         t.bits = getattr(info, "bits_per_sample", 0) or 0
         t.channels = getattr(info, "channels", 0) or 0
