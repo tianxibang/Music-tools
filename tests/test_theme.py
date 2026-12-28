@@ -2,7 +2,10 @@
 
 import pytest
 
-from musictools.ui import theme
+try:
+    from musictools.ui import theme
+except ImportError as e:        # a CI runner without Qt's graphics libraries (libEGL)
+    pytest.skip(f"Qt unavailable: {e}", allow_module_level=True)
 
 COMBOS = [(m, a) for m in theme.MODES for a in theme.ACCENTS]
 
