@@ -106,3 +106,17 @@ def test_windows_recycle_bin_records(tmp_path):
         (bin_ / ("$R" + name[2:])).write_bytes(b"x")
     assert trashbin.newest_record([bin_], "a:x") == (bin_ / "$RBBB.flac", bin_ / "$IBBB.flac")
     assert trashbin.newest_record([bin_], "b:y") is None
+
+
+def test_added_music_goes_and_a_replaced_copy_comes_back(tmp_path, lib):
+    from musictools.core.util import trash
+    library, opus = lib
+    new = _flac(library / "A" / "B" / "02 New.flac")
+    old = _flac(library / "A" / "B" / "01 Old.flac", "Old")
+    better = library / "A" / "B" / "01 Old (better).flac"
+    trash(old)                                   # what an upgrade does: the old copy goes to the trash
+    shutil.copy(new, better)
+    log = UndoLog(tmp_path / "undo")
+    e = log.add("added", "Added 1 song and replaced 1", [{"path": str(new)}, {"path": str(better), "old": str(old)}])
+    assert log.undo(Context(), e["id"], library, opus) == (2, [])
+    assert not new.exists() and not better.exists() and old.exists()

@@ -109,7 +109,15 @@ class OptionRow(QFrame):
                 box.toggled.connect(lambda _: self.commit([v for v, b in self.boxes.items() if b.isChecked()]))
                 self.boxes[value] = box
                 boxes.append(box)
-            w.setLayout(hbox(*boxes, spacing=14))
+            if len(boxes) <= 3:
+                w.setLayout(hbox(*boxes, spacing=14))
+            else:           # many choices: two columns, so the row never gets wider than the page
+                g = QGridLayout(w)
+                g.setContentsMargins(0, 0, 0, 0)
+                g.setHorizontalSpacing(24)
+                g.setVerticalSpacing(8)
+                for i, box in enumerate(boxes):
+                    g.addWidget(box, i // 2, i % 2)
         elif opt.kind in ("folder", "file"):
             w = PathPicker(file=opt.kind == "file")
             w.edit.editingFinished.connect(lambda: self.commit(w.text()))
@@ -230,8 +238,8 @@ class SettingsPage(Page):
             self.store.reload()
         if (SETTINGS["theme"], SETTINGS["accent"]) != (old.get("theme"), old.get("accent")):
             theme.apply()
-        if SETTINGS["watch_interval"] != old["watch_interval"]:
-            self.win.watch_timer.setInterval(SETTINGS["watch_interval"] * 1000)
+        if any(SETTINGS[k] != old[k] for k in ("watch_interval", "auto_upkeep")):
+            self.win.upkeep.apply_settings()
         for page in self.win.findChildren(Page):
             if hasattr(page, "load_settings"):
                 page.load_settings()

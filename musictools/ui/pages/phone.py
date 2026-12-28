@@ -147,12 +147,9 @@ class PhonePage(Page):
         self.show_connection(True, self.adb)
 
     def _update_dashboard(self, *_):
-        from .dashboard import DashboardPage
         from .home import HomePage
         for p in self.win.pages:
-            if isinstance(p, DashboardPage):
-                p.refresh_phone()
-            elif isinstance(p, HomePage):
+            if isinstance(p, HomePage):
                 p.refresh_attention()
 
     @property

@@ -63,6 +63,7 @@ def test_phone_codecs_decide_conversion(tmp_path, monkeypatch):
 def window(tmp_path, monkeypatch, qapp):
     monkeypatch.setattr(Settings, "path", tmp_path / "settings.json")
     saved = dict(SETTINGS)
+    SETTINGS["auto_upkeep"] = False                    # no upkeep jobs of its own while a test runs
     from musictools.ui import update_dialog
     monkeypatch.setattr(update_dialog, "check_on_startup", lambda win: None)
     from musictools.ui.main_window import MainWindow
@@ -98,7 +99,7 @@ def test_page_saves_and_updates_other_pages(window, tmp_path):
 
     watch = next(r for r in page.rows if r.opt.key == "watch_interval")
     watch.commit(60)
-    assert window.watch_timer.interval() == 60_000
+    assert window.upkeep.timer.interval() == 60_000
 
     page.search.setText("lrclib")
     shown = [r.opt.key for r in page.rows if r.isVisibleTo(page)]

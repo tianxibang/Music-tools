@@ -1,16 +1,15 @@
-"""Main window: sidebar navigation, shared library store, the job indicator and the folder watcher."""
+"""Main window: sidebar navigation, shared library store, the job indicator, automatic upkeep and adding
+music by dropping it on the window."""
 
 import threading
-import time
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
-from ..core import library, pipeline
-from ..core.jobs import EXCLUSIVE
+from ..core import library
 from ..core.tags import read_track
-from ..core.util import APP_NAME, AUDIO_EXTS, SETTINGS, plural
+from ..core.util import APP_NAME, AUDIO_EXTS, SETTINGS
 from . import icons, theme
 from .frame import ActivityBar, CommandPalette, Sidebar
 from .widgets import JobManager, PageHeader
@@ -161,9 +160,9 @@ class MainWindow(QMainWindow):
         from ..core.netsync.follow import Follower
         self.follower = Follower(SETTINGS)
 
-        from .pages import (convert, dashboard, enhance, health, home, importer, library, lyrics, organize, phone,
+        from .pages import (convert, enhance, health, home, importer, library, lyrics, organize, phone,
                             playlists, settings)
-        self.pages = [home.HomePage(self), dashboard.DashboardPage(self), convert.ConvertPage(self), importer.ImportPage(self),
+        self.pages = [home.HomePage(self), convert.ConvertPage(self), importer.ImportPage(self),
                       phone.PhonePage(self), library.LibraryPage(self), lyrics.LyricsPage(self), health.HealthPage(self),
                       enhance.EnhancePage(self), playlists.PlaylistsPage(self), organize.OrganizePage(self),
                       settings.SettingsPage(self)]
@@ -198,14 +197,11 @@ class MainWindow(QMainWindow):
         for n, idx in enumerate(self._nav_order[:9], 1):
             QShortcut(QKeySequence(f"Ctrl+{n}"), self, lambda i=idx: self.show_page(i))
 
-        # Folder watcher: poll the library and run the pipeline when new FLACs settle
-        self._snapshot = None
-        self._stable = 0
-        self.watch_status = "Off"
-        self.watch_timer = QTimer(self)
-        self.watch_timer.setInterval(SETTINGS["watch_interval"] * 1000)
-        self.watch_timer.timeout.connect(self._watch_tick)
-        self.set_watch(SETTINGS["watch"])
+        # The library looks after itself (phone copies, covers, levelling), and music dropped on the window is added
+        from .upkeep import MusicAdder, Upkeep
+        self.upkeep = Upkeep(self)
+        self.adder = MusicAdder(self)
+        self.setAcceptDrops(True)
         self.apply_role()
 
         self.store.reload()
@@ -228,7 +224,9 @@ class MainWindow(QMainWindow):
     NAV = [(None, ["HomePage"]),
            ("Library", ["LibraryPage", "LyricsPage", "PlaylistsPage", "HealthPage", "OrganizePage"]),
            ("Devices", ["PhonePage"]),
-           ("Tools", ["ImportPage", "ConvertPage", "EnhancePage", "DashboardPage"])]
+           ]
+    # Not in the sidebar: upkeep does their work by itself. Ctrl K still finds them.
+    TOOLS = ["ImportPage", "ConvertPage", "EnhancePage"]
 
     def _sidebar(self):
         index = {type(p).__name__: i for i, p in enumerate(self.pages)}
@@ -274,7 +272,6 @@ class MainWindow(QMainWindow):
 
     def palette_entries(self):
         """Everything the Ctrl K box can find: pages, actions and the library's songs."""
-        from .pages.dashboard import DashboardPage
         from .pages.enhance import EnhancePage
         from .pages.health import HealthPage
         from .pages.lyrics import LyricsPage
@@ -291,7 +288,15 @@ class MainWindow(QMainWindow):
                 getattr(self.go(page_cls), method)()
             out.append({"group": "Do", "title": title, "icon": icon, "keywords": keywords, "run": run})
 
-        act("Bring everything up to date", DashboardPage, "run_pipeline", "sparkle", "pipeline convert sync")
+        out.append({"group": "Do", "title": "Bring everything up to date", "icon": "sparkle",
+                    "keywords": "pipeline convert covers levelling loudness upkeep",
+                    "run": lambda: self.upkeep.check(manual=True)})
+        out.append({"group": "Do", "title": "Add music…", "icon": "plus", "keywords": "import add songs folder drive",
+                    "run": self.adder.pick_folder})
+        for p in self.pages:
+            if type(p).__name__ in self.TOOLS:
+                out.append({"group": "Tools", "title": p.title, "icon": p.icon, "keywords": p.subtitle,
+                            "run": lambda c=type(p): self.go(c)})
         act("Check every song now", HealthPage, "scan", "health", "health check damaged duplicates")
         act("Find lyrics for many songs…", LyricsPage, "find_many", "mic", "lyrics bulk lrclib")
         act("Fetch missing covers", EnhancePage, "fetch", "image", "cover art")
@@ -313,80 +318,27 @@ class MainWindow(QMainWindow):
         from .pages.settings import SettingsPage
         self.page(SettingsPage).apply(values)
 
-    # --- watch folder
+    # --- dropping music on the window
 
-    def set_watch(self, on):
-        SETTINGS["watch"] = bool(on)
-        SETTINGS.save()
-        self._snapshot = None
-        if on:
-            self.watch_timer.start()
-            self.watch_status = "Watching for new FLAC files…"
-            QTimer.singleShot(1000, self._watch_tick)
-        else:
-            self.watch_timer.stop()
-            self.watch_status = "Off"
-        self._watch_changed()
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and any(u.isLocalFile() for u in e.mimeData().urls()):
+            e.acceptProposedAction()
 
-    def _watch_changed(self):
-        from .pages.dashboard import DashboardPage
-        self.page(DashboardPage).update_watch(self.watch_status)
-
-    def _watch_tick(self):
-        if self.jobs.busy or EXCLUSIVE.locked():  # a job from the desktop or the phone app is running
-            return
-        lib = SETTINGS.library
-
-        def snap():
-            if not lib.is_dir():
-                return None
-            return frozenset((p.as_posix(), p.stat().st_size) for p in lib.rglob("*.flac") if p.is_file())
-
-        self.bg.run(snap, self._watch_compare)
-
-    def _watch_compare(self, snapshot):
-        if isinstance(snapshot, Exception) or snapshot is None:
-            return
-        if snapshot != self._snapshot:
-            first = self._snapshot is None
-            self._snapshot, self._stable = snapshot, 0
-            if not first:
-                self.watch_status = "Change detected — waiting for files to finish copying…"
-                self._watch_changed()
-            else:
-                self._stable = 1
-                self._watch_maybe_run(snapshot)
-            return
-        self._stable += 1
-        if self._stable == 1:
-            self._watch_maybe_run(snapshot)
-
-    def _watch_maybe_run(self, snapshot):
-        from ..core.util import opus_path_for
-        lib, opus = SETTINGS.library, SETTINGS.opus
-        pending = [p for p, _ in snapshot if not opus_path_for(p, lib, opus).exists()]
-        if not pending:
-            self.watch_status = f"Up to date · checked {time.strftime('%H:%M')}"
-            self._watch_changed()
-            return
-        steps = ["convert", "art", "loudness", "playlists"] + (["sync"] if SETTINGS["watch_sync"] else [])
-        from .pages.dashboard import DashboardPage
-        dash = self.page(DashboardPage)
-        self.watch_status = f"{plural(len(pending), 'new file')} — running pipeline…"
-        self._watch_changed()
-
-        def done(_):
-            self.watch_status = f"Processed {plural(len(pending), 'new file')} at {time.strftime('%H:%M')}"
-            self._watch_changed()
-            self.store.reload()
-
-        self.jobs.start("Auto-convert", pipeline.run, SETTINGS, steps, log=dash.log, on_done=done)
+    def dropEvent(self, e):
+        from pathlib import Path
+        paths = [Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            e.acceptProposedAction()
+            self.adder.add(paths)
 
     def closeEvent(self, e):
         if not all(p.confirm_close() for p in self.pages if hasattr(p, "confirm_close")):
             e.ignore()
             return
-        if self.jobs.busy:
+        from .upkeep import NAME as UPKEEP
+        if self.jobs.busy and self.jobs.name == UPKEEP:
+            self.jobs.cancel()          # background upkeep just stops: it carries on at the next start
+        elif self.jobs.busy:
             from PySide6.QtWidgets import QMessageBox
             if QMessageBox.question(self, "Quit", f"“{self.jobs.name}” is still running. Stop it and quit?") \
                     != QMessageBox.Yes:

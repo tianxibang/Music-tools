@@ -52,7 +52,9 @@ DEFAULTS = {
     "tool_opusenc": "",
     "tool_ffmpeg": "",
     "tool_adb": "",
-    "watch": False,
+    "watch": False,                  # (before 4.4: the Upkeep page's watch switch; auto_upkeep replaces it)
+    "auto_upkeep": True,             # phone copies, covers, levelling and playlists happen by themselves
+    "new_music": "auto",             # music dropped on the window or added: auto (at once, with Undo) | ask
     "watch_sync": False,
     "watch_interval": 15,            # seconds between looks at the library
     "pipeline_steps": ["convert", "art", "loudness", "playlists", "sync"],

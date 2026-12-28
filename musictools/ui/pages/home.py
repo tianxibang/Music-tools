@@ -416,7 +416,7 @@ class HomePage(Page):
         self.update_btn = button("Bring up to date", "soft", "sparkle")
         self.update_btn.clicked.connect(self._run_pipeline)
         head.addWidget(self.update_btn, 0, Qt.AlignVCenter)
-        add = button("Add music…", "primary", "plus")
+        add = self.add_btn = button("Add music…", "primary", "plus", "Or drop songs or folders on the window")
         add.clicked.connect(self._add_music)
         head.addWidget(add, 0, Qt.AlignVCenter)
         self.add(head)
@@ -885,25 +885,19 @@ class HomePage(Page):
     def _busy(self, busy, refresh=True):
         self.update_btn.setEnabled(not busy)
         from ...core import pipeline
+        from ..upkeep import Upkeep
         names = dict(pipeline.STEPS)
-        steps = [names[k] for k in SETTINGS["pipeline_steps"] if k in names]
-        self.update_btn.setToolTip("Runs the one-click pipeline:\n• " + "\n• ".join(steps) +
-                                   "\nChoose the steps on Tools › Upkeep." if steps else
-                                   "No steps chosen: pick them on Tools › Upkeep.")
+        steps = [names[k] for k in Upkeep.steps()]
+        auto = "Happens by itself when songs are added" if SETTINGS["auto_upkeep"] else "Automatic upkeep is off"
+        self.update_btn.setToolTip("Does now:\n• " + "\n• ".join(steps) + f"\n{auto} (Settings › Automation).")
         if not busy and refresh:
             self.refresh_attention()
 
     def _run_pipeline(self):
-        from .dashboard import DashboardPage
-        upkeep = self.win.page(DashboardPage)
-        if not SETTINGS["pipeline_steps"]:
-            self.win.go(DashboardPage)
-            return
-        upkeep.run_pipeline()
+        self.win.upkeep.check(manual=True)
 
     def _add_music(self):
-        from .importer import ImportPage
-        self.win.go(ImportPage)
+        self.win.adder.menu(self.add_btn)
 
     def _fix_missing(self):
         from .health import HealthPage

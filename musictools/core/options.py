@@ -91,11 +91,22 @@ OPTIONS = [
            "quality).", "float", min=1.0, max=10.0, step=0.1, unit="× the Opus bitrate"),
 
     # --- automation
-    Option("watch_interval", "watch", "Watch folder: look every",
-           "How often the library is checked for new FLACs when the folder watch is on (Dashboard).", "int",
+    Option("auto_upkeep", "watch", "Keep everything up to date by itself",
+           "When songs are added or change, make their phone copies, copy the covers in, level the volume and "
+           "export the playlists, without being asked. Off: use “Bring up to date” on Home.", "bool"),
+    Option("pipeline_steps", "watch", "What upkeep does", "The steps upkeep (and “Bring up to date”) runs.",
+           "multi", [("convert", "Make phone copies"), ("art", "Copy covers into the phone copies"),
+                     ("loudness", "Level the volume (ReplayGain)"), ("playlists", "Export playlists"),
+                     ("sync", "Sync the phone (without the app, over a cable)")]),
+    Option("new_music", "watch", "New music", "What happens to music you drop on the window or add with “Add "
+           "music…”.", "choice", [("auto", "Add it at once (you can undo it)"),
+                                  ("ask", "Show what would be added first")]),
+    Option("watch_interval", "watch", "Look for new songs every",
+           "How often upkeep looks at the library for new or changed songs.", "int",
            min=5, max=3600, unit="seconds"),
-    Option("watch_sync", "watch", "Watch folder: sync the phone too",
-           "After converting new files, also sync the phone.", "bool"),
+    Option("watch_sync", "watch", "Sync the phone by itself too",
+           "When “Sync the phone” is one of the steps: also when upkeep runs by itself, not only from Home.",
+           "bool"),
 
     # --- phone (adb)
     Option("remote", "phone", "Music folder on the phone", "Where the Opus export goes on the phone when "
@@ -128,7 +139,7 @@ OPTIONS = [
     Option("follow_new_music", "follow", "Follower: new music folder", "Where a follower puts songs to send to "
            "the main PC.", "folder"),
     Option("device_stale_days", "follow", "Warn when a device hasn't synced for",
-           "The main PC warns (on the Sync page and the Dashboard) when a paired phone or computer hasn't synced "
+           "The main PC warns (on Home and the Devices page) when a paired phone or computer hasn't synced "
            "for this many days. 0 turns the warning off.", "int", min=0, max=365, unit="days"),
     Option("follow_big_delete", "follow", "Follower: ask before removing more than",
            "A sync that would remove more files than this (and over 10 % of them) asks first.", "int",

@@ -999,7 +999,7 @@ class LibraryPage(Page):
         self.rename_btn.clicked.connect(self.rename)
         reload_btn = button("", "ghost", "refresh", "Read the library folder again")
         reload_btn.clicked.connect(self.store.reload)
-        add = button("Add music…", "primary", "plus")
+        add = self.add_btn = button("Add music…", "primary", "plus", "Or drop songs or folders on the window")
         add.clicked.connect(self._add_music)
         for w in (self.parse_btn, self.rename_btn, reload_btn, add):
             top.addWidget(w)
@@ -1348,5 +1348,4 @@ class LibraryPage(Page):
         self.win.page(ConvertPage).run()
 
     def _add_music(self):
-        from .importer import ImportPage
-        self.win.go(ImportPage)
+        self.win.adder.menu(self.add_btn)

@@ -39,7 +39,7 @@ class UndoLog:
     # --- recording
 
     def add(self, kind, title, items, blobs=None):
-        """Note a change. kind: tags | cover | lyrics | moves | trash; items: what undoing needs (see undo);
+        """Note a change. kind: tags | cover | lyrics | moves | trash | added | requests; items: what undoing needs (see undo);
         blobs: {name: bytes} kept as files (old covers). Returns the entry."""
         if not items:
             return None
@@ -146,6 +146,24 @@ class UndoLog:
         if kind == "requests":          # a decision only: what to do after undoing it is up to the caller
             return True
         path = Path(item["path"])
+        if kind == "added":             # music was added: it goes to the trash, a replaced older copy comes back
+            if not path.exists():
+                return False
+            for p in [path, *self._copies(path, library, opus)[1:]]:
+                if p.exists():
+                    from .util import trash
+                    if not trash(p):
+                        raise OSError(f"couldn't move {p.name} to the trash")
+            if item.get("old"):
+                old = Path(item["old"])
+                if not trashbin.restore(old):
+                    raise OSError(f"the replaced copy of {old.name} isn't in the trash any more")
+                if library and opus:
+                    try:
+                        trashbin.restore(export_path_for(old, library, opus))
+                    except ValueError:
+                        pass
+            return True
         if not path.exists():
             return False
         if kind == "tags":
@@ -154,14 +172,7 @@ class UndoLog:
             if on_tags:
                 on_tags(path, {k: before.get(k, "") for k in item["old"]}, item["old"])
             return True
-        copies = [path]
-        if library and opus:
-            try:
-                copy = export_path_for(path, library, opus)
-                if copy.exists() and copy != path:
-                    copies.append(copy)
-            except ValueError:
-                pass
+        copies = self._copies(path, library, opus)
         if kind == "cover":
             data = (self.folder / entry["id"] / item["blob"]).read_bytes() if item["blob"] else None
             for p in copies:
@@ -180,6 +191,19 @@ class UndoLog:
                 on_tags(path, {"lyrics": before}, {"lyrics": lyrics.load(path)[0]})
             return True
         raise ValueError(f"Unknown change: {kind}")
+
+    @staticmethod
+    def _copies(path, library, opus):
+        """The file and its phone copy (when it has one)."""
+        out = [path]
+        if library and opus:
+            try:
+                copy = export_path_for(path, library, opus)
+                if copy.exists() and copy != path:
+                    out.append(copy)
+            except ValueError:
+                pass
+        return out
 
     # --- storage
 

@@ -23,6 +23,7 @@ def window(tmp_path, monkeypatch, qapp):
     monkeypatch.setattr(Settings, "path", tmp_path / "settings.json")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     saved = dict(SETTINGS)
+    SETTINGS["auto_upkeep"] = False                    # no upkeep jobs of its own while a test runs
     from musictools.core import undo
     from musictools.ui import theme, update_dialog
     monkeypatch.setattr(update_dialog, "check_on_startup", lambda win: None)
@@ -183,17 +184,61 @@ def test_a_cancelled_automatic_sync_isnt_started_again_at_once(window, monkeypat
 
 
 def test_home_starts_the_pipeline(window, qapp, monkeypatch):
-    from musictools.ui.pages.dashboard import DashboardPage
     from musictools.ui.pages.home import HomePage
     ran = []
-    monkeypatch.setattr(window.page(DashboardPage), "run_pipeline", lambda: ran.append(1))
+    monkeypatch.setattr(window.upkeep, "check", lambda manual=False: ran.append(manual))
     home = window.page(HomePage)
-    assert "Convert" in home.update_btn.toolTip()
+    assert "Make phone copies" in home.update_btn.toolTip() or "Convert" in home.update_btn.toolTip()
     home.update_btn.click()
-    assert ran == [1]
+    assert ran == [True]
     assert window.jobs.start("Something", lambda ctx: time.sleep(0.3))
     assert not home.update_btn.isEnabled()
     assert wait(qapp, lambda: not window.jobs.busy) and wait(qapp, lambda: home.update_btn.isEnabled())
+
+
+def test_upkeep_runs_when_songs_arrive_and_says_what_it_did(window, qapp, tmp_path, monkeypatch):
+    from musictools.core import pipeline
+    page, lib = _library_window(window, qapp, tmp_path, 1)
+    ran = []
+    monkeypatch.setattr(pipeline, "run", lambda ctx, settings, steps: ran.append(list(steps)))
+    up = window.upkeep
+    monkeypatch.setitem(SETTINGS, "auto_upkeep", True)
+    up._snap, up._due = None, False
+    up._compare(frozenset({("a", 1)}))                         # the first look: nothing new since the start
+    assert not ran
+    up._compare(frozenset({("a", 1), ("b", 2)}))               # a song arrived: wait until it's settled
+    assert not ran and "waiting" in up.status
+    up._compare(frozenset({("a", 1), ("b", 2)}))               # settled: what needs doing?
+    assert wait(qapp, lambda: ran, timeout=10)                 # the song has no phone copy yet
+    assert ran[0][:2] == ["convert", "art"]
+    assert wait(qapp, lambda: not window.jobs.busy)
+    assert wait(qapp, lambda: "phone cop" in window.undoer.toast.text.text())
+
+
+def test_dropped_music_is_added_and_can_be_undone(window, qapp, tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    from musictools.core import pipeline
+    monkeypatch.setattr(pipeline, "run", lambda *a, **k: None)
+    page, lib = _library_window(window, qapp, tmp_path, 1)
+    src = tmp_path / "downloads"
+    src.mkdir()
+    new = src / "fresh.flac"
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    "sine=frequency=550:duration=1", "-metadata", "title=Fresh", "-metadata", "artist=Other",
+                    "-metadata", "album=New One", str(new)], check=True)
+    monkeypatch.setitem(SETTINGS, "new_music", "auto")
+    monkeypatch.setattr("musictools.core.convert.convert", lambda *a, **k: None)
+    window.adder.add([src])
+    assert wait(qapp, lambda: "Added 1 song" in window.undoer.toast.text.text(), timeout=20)
+    added = [p for p in lib.rglob("*.flac") if "Fresh" in p.name]
+    assert added and new.exists()                              # copied in: the source stays as it was
+    window.undoer.undo()
+    assert not added[0].exists()
+    window.adder.add([lib])                                    # the library itself isn't added to itself
+    assert "in your library already" in window.undoer.toast.text.text()
 
 
 def _library_window(window, qapp, tmp_path, n=3):
