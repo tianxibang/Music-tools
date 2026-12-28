@@ -9,14 +9,14 @@ from dataclasses import dataclass, field
 SECTIONS = [
     ("appearance", "Appearance", "image"),
     ("general", "Folders & performance", "folder"),
-    ("convert", "Conversion", "convert"),
+    ("convert", "Phone copies", "convert"),
     ("watch", "Automation", "clock"),
-    ("phone", "Phone (USB / Wi-Fi debugging)", "phone"),
+    ("phone", "Phone without the app", "phone"),
     ("follow", "Other computers", "wifi"),
     ("import", "Import", "usb"),
     ("naming", "Tags, names & playlists", "tag"),
     ("health", "Health check", "health"),
-    ("enhance", "Cover art & loudness", "image"),
+    ("enhance", "Covers & volume levelling", "image"),
     ("lyrics", "Lyrics", "mic"),
     ("updates", "Updates", "refresh"),
     ("tools", "External tools", "settings"),
@@ -74,21 +74,21 @@ OPTIONS = [
 
     # --- folders & performance
     Option("library", "general", "FLAC library", "Your lossless master copies.", "folder"),
-    Option("opus", "general", "Opus export", "Generated copies for the phone. Mirrors the library's folder "
+    Option("opus", "general", "Phone copies", "The small copies of your songs that go on the phone (Opus). Mirrors the library's folder "
            "layout.", "folder"),
     Option("jobs", "general", "Parallel jobs", "How many files are converted or measured at once. More is "
            "faster until the processor is busy.", "int", min=1, max=64),
 
     # --- conversion
-    Option("bitrate", "convert", "Opus bitrate", "Quality of the Opus copies. 128 kbps is transparent for most "
+    Option("bitrate", "convert", "Quality", "Bitrate of the phone copies (Opus). 128 kbps is transparent for most "
            "people; 96 saves space.", "int", min=32, max=512, unit="kbps"),
     Option("phone_codecs", "convert", "Formats the phone plays as they are",
-           "Lossy files in these formats are copied to the export unchanged (unless they're large, see below). "
-           "Everything else is converted to Opus. Lossless files are always converted.", "multi", CODECS),
+           "Lossy files in these formats are copied to the phone copies unchanged (unless they're large, see below). "
+           "Everything else is converted (to Opus). Lossless files are always converted.", "multi", CODECS),
     Option("keep_lossy_below", "convert", "Convert large lossy files",
-           "A lossy file whose bitrate is more than this many times the Opus bitrate is converted too: the copy "
+           "A lossy file whose bitrate is more than this many times the phone copies' bitrate is converted too: the copy "
            "gets much smaller and little is lost. Below that it is copied (another lossy pass only costs "
-           "quality).", "float", min=1.0, max=10.0, step=0.1, unit="× the Opus bitrate"),
+           "quality).", "float", min=1.0, max=10.0, step=0.1, unit="× the phone copies' bitrate"),
 
     # --- automation
     Option("auto_upkeep", "watch", "Keep everything up to date by itself",
@@ -96,7 +96,7 @@ OPTIONS = [
            "export the playlists, without being asked. Off: use “Bring up to date” on Home.", "bool"),
     Option("pipeline_steps", "watch", "What upkeep does", "The steps upkeep (and “Bring up to date”) runs.",
            "multi", [("convert", "Make phone copies"), ("art", "Copy covers into the phone copies"),
-                     ("loudness", "Level the volume (ReplayGain)"), ("playlists", "Export playlists"),
+                     ("loudness", "Level the volume (ReplayGain)"), ("playlists", "Update the playlists for the phone"),
                      ("sync", "Sync the phone (without the app, over a cable)")]),
     Option("new_music", "watch", "New music", "What happens to music you drop on the window or add with “Add "
            "music…”.", "choice", [("auto", "Add it at once (you can undo it)"),
@@ -109,21 +109,21 @@ OPTIONS = [
            "bool"),
 
     # --- phone (adb)
-    Option("remote", "phone", "Music folder on the phone", "Where the Opus export goes on the phone when "
+    Option("remote", "phone", "Music folder on the phone", "Where the phone copies go on the phone when "
            "syncing over USB or Wi-Fi debugging.", "text"),
     Option("sync_confirm", "phone", "Ask before syncing", "When to show what a sync will copy and delete "
            "first.", "choice", [("always", "Always"), ("deleting", "Only when files will be deleted"),
                                  ("never", "Never")]),
     Option("keep", "phone", "Keep extra files on the phone", "Don't delete songs from the phone that aren't in "
-           "the export any more.", "bool"),
+           "the phone copies any more.", "bool"),
     Option("wifi_autoconnect", "phone", "Reconnect over Wi-Fi", "Connect to the last phone over Wi-Fi "
-           "debugging when the Sync page opens.", "bool"),
+           "debugging when the Devices page opens.", "bool"),
 
     # --- other computers
     Option("net_port", "follow", "Sync server port", "The port the phone app and other computers connect to. "
            "Restart the sync server after changing it.", "int", min=1024, max=65535),
     Option("follow_get", "follow", "A follower gets", "What a computer that follows this one downloads.",
-           "choice", [("flac", "The FLAC library"), ("opus", "The Opus versions"), ("both", "Both")]),
+           "choice", [("flac", "The FLAC library"), ("opus", "The phone copies"), ("both", "Both")]),
     Option("follow_auto", "follow", "Follower: sync automatically", "Check the main PC for changes regularly.",
            "bool"),
     Option("follow_interval", "follow", "Follower: check every", "How often a follower looks for changes on the "
@@ -155,7 +155,7 @@ OPTIONS = [
     Option("rename_template", "naming", "File name template", "Used by Tags → Rename. Fields: {artist} {title} "
            "{album} {albumartist} {track} {disc} {year} {genre}, e.g. {track:02}.", "text"),
     Option("sort_template", "naming", "Folder layout template", "Used by Organize → Sort into folders.", "text"),
-    Option("playlists_folder", "naming", "Playlists folder", "Subfolder of the library (and the export) that "
+    Option("playlists_folder", "naming", "Playlists folder", "Subfolder of the library (and of the phone copies) that "
            "holds playlists.", "text"),
 
     # --- health check
@@ -173,7 +173,7 @@ OPTIONS = [
     # --- cover art & loudness
     Option("cover_size", "enhance", "Downloaded cover size", "Size of covers fetched from the Cover Art Archive.",
            "choice", [(250, "250 px"), (500, "500 px"), (1200, "1200 px")]),
-    Option("loudness_target", "enhance", "Loudness target", "The loudness ReplayGain and R128 tags aim for. "
+    Option("loudness_target", "enhance", "Level to", "How loud songs are levelled to (ReplayGain and R128 tags). "
            "-18 LUFS is the ReplayGain 2 standard. Songs tagged earlier keep their tags until you redo them "
            "with “Redo all” in Enhance.", "float", min=-30, max=-5, step=0.5, unit="LUFS"),
 
@@ -196,7 +196,7 @@ OPTIONS = [
     # --- external tools
     Option("tool_opusenc", "tools", "opusenc", "opus-tools: the best Opus encoder (optional if ffmpeg is "
            "installed). Leave empty to find it automatically.", "file"),
-    Option("tool_ffmpeg", "tools", "ffmpeg", "Conversion of other formats, loudness, health checks. Leave "
+    Option("tool_ffmpeg", "tools", "ffmpeg", "Conversion of other formats, volume levelling, health checks. Leave "
            "empty to find it automatically.", "file"),
     Option("tool_adb", "tools", "adb", "Android platform-tools: phone sync over USB / Wi-Fi debugging. Leave "
            "empty to find it automatically.", "file"),

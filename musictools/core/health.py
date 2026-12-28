@@ -12,8 +12,8 @@ import numpy as np
 from .util import LOSSLESS_EXTS, SETTINGS, converts_to_opus, find_tool, opus_path_for, plural
 
 KINDS = ["Corrupt", "Lossy source", "Duplicate", "Possible duplicate", "Missing tags", "No cover art",
-         "Low quality", "Unreadable", "Broken Opus copy", "Outdated Opus copy"]
-OPUS_KINDS = ("Broken Opus copy", "Outdated Opus copy")
+         "Low quality", "Unreadable", "Broken phone copy", "Outdated phone copy"]
+OPUS_KINDS = ("Broken phone copy", "Outdated phone copy")
 
 
 @dataclass
@@ -179,10 +179,10 @@ def compare_copy(src, copy):
     from .lyrics import KIND_LABELS
     from .tags import FIELD_LABELS, FIELDS
     if copy.error:
-        return [("Broken Opus copy", f"Can't be read: {copy.error}")]
+        return [("Broken phone copy", f"Can't be read: {copy.error}")]
     found = []
     if src.duration and abs(copy.duration - src.duration) > max(1.0, src.duration * 0.01):
-        found.append(("Broken Opus copy", f"{_len(copy.duration)} long, the source is {_len(src.duration)} "
+        found.append(("Broken phone copy", f"{_len(copy.duration)} long, the source is {_len(src.duration)} "
                                           f"({'cut short' if copy.duration < src.duration else 'longer'})"))
     old = []
     differ = [k for k in FIELDS if _comparable(k, src.tag(k)) != _comparable(k, copy.tag(k))]
@@ -198,7 +198,7 @@ def compare_copy(src, copy):
     elif src.lyrics and copy.lyrics != src.lyrics:
         old.append(f"{KIND_LABELS[copy.lyrics]} lyrics, the source has {KIND_LABELS[src.lyrics].lower()} ones")
     if old:
-        found.append(("Outdated Opus copy", "; ".join(old)))
+        found.append(("Outdated phone copy", "; ".join(old)))
     return found
 
 
@@ -223,7 +223,7 @@ def opus_checks(ctx, tracks, library=None, opus=None, jobs=4):
     pairs = opus_pairs(tracks, library, opus)
     have = [(t, o) for t, o in pairs if o.is_file()]
     if missing := len(pairs) - len(have):
-        ctx.log(f"{plural(missing, 'song')} without an Opus copy yet (Convert makes them).")
+        ctx.log(f"{plural(missing, 'song')} without a phone copy yet (upkeep makes them).")
     issues = []
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         futures = {pool.submit(read_track, o): (t, o) for t, o in have}
@@ -233,14 +233,14 @@ def opus_checks(ctx, tracks, library=None, opus=None, jobs=4):
                 copy = fut.result()
             except OSError as e:
                 if o.exists():
-                    issues.append(Issue(o, "Broken Opus copy", str(e), t.path))
+                    issues.append(Issue(o, "Broken phone copy", str(e), t.path))
                 continue
             for kind, detail in compare_copy(t, copy):
                 issues.append(Issue(o, kind, detail, t.path))
             if i % 50 == 0:
                 ctx.check()
-                ctx.progress(i, len(have), f"Checking Opus copies {i} / {len(have)}")
-    ctx.log(f"Opus copies: {plural(len(have), 'file')} checked, {plural(len(issues), 'issue')}.")
+                ctx.progress(i, len(have), f"Checking phone copies {i} / {len(have)}")
+    ctx.log(f"Phone copies: {plural(len(have), 'file')} checked, {plural(len(issues), 'issue')}.")
     return issues
 
 
@@ -339,7 +339,7 @@ def check(ctx, tracks, decode=False, spectrum=False, jobs=4, opus=False):
             return found
         if isinstance(t, tuple):        # an Opus copy and its source
             if err := decode_check(ctx, t[0], ffmpeg):
-                found.append(Issue(t[0], "Broken Opus copy", f"Doesn't play to the end: {err}", t[1]))
+                found.append(Issue(t[0], "Broken phone copy", f"Doesn't play to the end: {err}", t[1]))
             return found
         if decode and (err := decode_check(ctx, t.path, ffmpeg)):
             found.append(Issue(t.path, "Corrupt", err))

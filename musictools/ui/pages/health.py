@@ -15,7 +15,7 @@ from ..widgets import Card, LogPanel, Toggle, button, hbox, label, trash_file as
 
 KIND_COLORS = {"Corrupt": theme.ERR, "Unreadable": theme.ERR, "Lossy source": theme.WARN, "Duplicate": theme.WARN,
                "Possible duplicate": theme.MUTED, "Missing tags": theme.ACCENT_HI, "No cover art": theme.ACCENT_HI,
-               "Low quality": theme.WARN, "Broken Opus copy": theme.ERR, "Outdated Opus copy": theme.WARN}
+               "Low quality": theme.WARN, "Broken phone copy": theme.ERR, "Outdated phone copy": theme.WARN}
 
 
 def _quality(t):
@@ -35,7 +35,7 @@ class DuplicatesDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(10)
-        lay.addWidget(label("Ticked files go to the trash together with their Opus copies, so you can still restore "
+        lay.addWidget(label("Ticked files go to the trash together with their phone copies, so you can still restore "
                             "them, and they're taken out of your playlists. Extra copies of a song are ticked and "
                             "the best copy (lossless, highest resolution, cover art, most tags) is kept. Other "
                             "versions (demo, live, acoustic, …) are never ticked for you: decide for yourself.",
@@ -129,24 +129,24 @@ class DuplicatesDialog(QDialog):
 class HealthPage(Page):
     title = "Health check"
     subtitle = "Find broken files, duplicates, missing tags or art, “lossless” files that came from MP3s, and " \
-               "Opus copies that are broken or out of date."
+               "phone copies that are broken or out of date."
     icon = "health"
     scroll = False
 
     def __init__(self, win):
         super().__init__(win)
         card = Card()
-        self.opus = Toggle("Check the Opus copies", True)
-        self.opus.setToolTip("Compare each Opus copy in the export with its source: readable, as long, and with "
+        self.opus = Toggle("Check the phone copies", True)
+        self.opus.setToolTip("Compare each phone copy with its song: readable, as long, and with "
                              "the same tags, cover art and lyrics")
         self.decode = Toggle("Decode every file to find corruption (slow)")
         self.spectrum = Toggle("Detect FLACs made from lossy sources (slow)")
         self.scan_btn = self.lock(button("Run health check", "primary", "health"))
         self.scan_btn.clicked.connect(self.scan)
         card.add(hbox(self.opus, 24, self.decode, 24, self.spectrum, None, self.scan_btn))
-        card.add(label("The quick check (tags, cover art, duplicates, Opus copies) takes a few seconds. The slow "
+        card.add(label("The quick check (tags, cover art, duplicates, phone copies) takes a few seconds. The slow "
                        "checks use ffmpeg and every CPU core; on a ~700 track library expect a few minutes each. "
-                       "Decoding also plays every Opus copy through.", "hint", wrap=True))
+                       "Decoding also plays every phone copy through.", "hint", wrap=True))
         self.add(card)
 
         self.filter = QComboBox()
@@ -160,8 +160,8 @@ class HealthPage(Page):
         self.dupes_btn = button("Remove duplicates…", "danger", "trash")
         self.dupes_btn.clicked.connect(self.remove_duplicates)
         self.dupes_btn.setEnabled(False)
-        self.redo_btn = self.lock(button("Re-create Opus copies…", icon="convert",
-                                         tip="Move the broken or outdated Opus copies to the trash and convert "
+        self.redo_btn = self.lock(button("Make the phone copies again…", icon="convert",
+                                         tip="Move the broken or outdated phone copies to the trash and make "
                                              "them again"))
         self.redo_btn.clicked.connect(self.recreate_opus)
         self.redo_btn.setEnabled(False)
@@ -279,9 +279,9 @@ class HealthPage(Page):
     def recreate_opus(self):
         bad = {i.path: i.source for i in self.issues if i.kind in health.OPUS_KINDS}
         if not bad or QMessageBox.question(
-                self, "Re-create Opus copies", f"Move {plural(len(bad), 'Opus copy', 'Opus copies')} to the trash and "
-                "convert them again from their sources? Cover art, loudness tags and lyrics are added like in the "
-                "pipeline, and your devices pick up the new copies with their next sync.") != QMessageBox.Yes:
+                self, "Make the phone copies again", f"Move {plural(len(bad), 'phone copy', 'phone copies')} to the trash and "
+                "make them again from their songs? Covers, volume levelling and lyrics are added like upkeep does, "
+                "and your devices pick up the new copies with their next sync.") != QMessageBox.Yes:
             return
         trashed = []
         for o in bad:
@@ -301,7 +301,7 @@ class HealthPage(Page):
             self._show(self.issues)
             self.log.append("Run the check again to confirm the new copies.")
 
-        self.jobs.start("Re-creating Opus copies", job, log=self.log, on_done=done)
+        self.jobs.start("Making phone copies again", job, log=self.log, on_done=done)
 
     def remove_duplicates(self):
         if self.jobs.busy:
@@ -332,7 +332,7 @@ class HealthPage(Page):
                 if _trash(copy):
                     self.log.append(f"Moved to trash: {copy}")
                 else:
-                    self.log.append(f"Couldn't move the Opus copy to trash: {copy}", "error")
+                    self.log.append(f"Couldn't move the phone copy to the trash: {copy}", "error")
         for path in failed:
             self.log.append(f"Couldn't move to trash: {path}", "error")
         if not trashed:

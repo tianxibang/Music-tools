@@ -29,7 +29,7 @@ INSTALL_HINTS = {
 }
 # Shown in a section, for things that are switched on a page because they start or stop something
 SECTION_NOTES = {
-    "phone": "Whether the phone syncs through the app or over USB / Wi-Fi debugging is chosen on the Sync page.",
+    "phone": "For a phone without the Music Tools app, synced over a cable or Wi-Fi debugging. Whether the phone uses the app is chosen on the Devices page (Connection).",
     "follow": "Turning the sync server on, pairing, and whether this computer follows another are on the Sync "
               "page.",
 }
@@ -224,7 +224,7 @@ class SettingsPage(Page):
                 QMessageBox.warning(self, "Settings", f"The library folder doesn't exist:\n{value}")
                 return
             if os.path.abspath(value) == os.path.abspath(other):
-                QMessageBox.warning(self, "Settings", "The library and Opus folders must be different.")
+                QMessageBox.warning(self, "Settings", "The library and the phone copies folder must be different.")
                 return
         self.apply({opt.key: value})
 

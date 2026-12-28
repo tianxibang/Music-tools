@@ -154,7 +154,7 @@ class FilesDialog(QDialog):
         super().__init__(parent)
         self.tracks = tracks
         lay = _dialog_shell(self, "Lyrics files", f"For the {plural(len(tracks), 'song')} in the list (narrow it down "
-                            "with the search and the filter first). The Opus copies are changed the same way.")
+                            "with the search and the filter first). The phone copies are changed the same way.")
         self.to_file = QRadioButton("Take the lyrics out of the music files, into .lrc files next to them")
         self.to_embed = QRadioButton("Put the lyrics from .lrc files into the music files")
         self.to_file.setChecked(True)

@@ -45,7 +45,7 @@ class PairDialog(QDialog):
 
 class SyncPage(Page):
     title = "Sync to phone"
-    subtitle = "Mirror the Opus library onto an Android phone over USB or Wi-Fi."
+    subtitle = "Copy the phone copies onto an Android phone without the app, over a cable or Wi-Fi debugging."
     icon = "phone"
 
     def __init__(self, win, embedded=False):

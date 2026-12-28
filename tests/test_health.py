@@ -123,8 +123,8 @@ def test_opus_copies_are_checked_against_their_source(tmp_path):
     shutil.copy(short, opus / "Cut.opus")
     (opus / "Garbage.opus").write_bytes(b"not an opus file at all")
     found = {(i.path.name, i.kind) for i in health.opus_checks(Context(), library.scan(lib), lib, opus)}
-    assert found == {("Renamed.opus", "Outdated Opus copy"), ("Cut.opus", "Broken Opus copy"),
-                     ("Garbage.opus", "Broken Opus copy")}
+    assert found == {("Renamed.opus", "Outdated phone copy"), ("Cut.opus", "Broken phone copy"),
+                     ("Garbage.opus", "Broken phone copy")}
     issues = health.opus_checks(Context(), library.scan(lib), lib, opus)
     [renamed] = [i for i in issues if i.path.name == "Renamed.opus"]
     assert "title “Renamed”" in renamed.detail and renamed.source == lib / "Renamed.flac"
@@ -140,5 +140,5 @@ def test_copy_comparison_ignores_number_formats():
     copy.lyrics = "lines"
     copy.duration = 150.0
     found = dict(health.compare_copy(src, copy))
-    assert "cut short" in found["Broken Opus copy"]
-    assert found["Outdated Opus copy"] == "Synced lyrics, the source has word-synced ones"
+    assert "cut short" in found["Broken phone copy"]
+    assert found["Outdated phone copy"] == "Synced lyrics, the source has word-synced ones"

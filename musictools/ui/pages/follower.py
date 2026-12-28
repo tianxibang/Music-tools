@@ -14,7 +14,7 @@ from ..main_window import Page
 from ..widgets import Card, FormGrid, LogPanel, PathPicker, Toggle, button, hbox, label
 from .devices import _ago
 
-GETS = [("flac", "The FLAC library (lossless)"), ("opus", "The Opus versions (small, like the phone)"),
+GETS = [("flac", "The FLAC library (lossless)"), ("opus", "The phone copies (small)"),
         ("both", "Both")]
 
 
@@ -32,7 +32,7 @@ def _short(v, n=40):
 
 
 def _where(root, rel):
-    return rel if root == "library" else f"Opus export: {rel}"
+    return rel if root == "library" else f"Phone copy: {rel}"
 
 
 AUTO_SYNC = "Automatic sync"
@@ -49,7 +49,7 @@ class PairMainDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
         lay.setSpacing(10)
-        lay.addWidget(label("On the main PC: <b>Sync → Pair a device…</b>. Then pick it here and type the code it "
+        lay.addWidget(label("On the main PC: <b>Devices › Add a device › Another computer</b>. Then pick it here and type the code it "
                             "shows.", "muted", wrap=True))
         self.found = QListWidget()
         self.found.setFixedHeight(120)
@@ -79,7 +79,7 @@ class PairMainDialog(QDialog):
 
     def _found(self, pcs):
         if isinstance(pcs, Exception) or not pcs:
-            self.status.setText("Nothing found. Type the address shown on the main PC's Sync page.")
+            self.status.setText("Nothing found. Type the address shown in Add a device on the main PC.")
             return
         mine = security.Identity().id
         pcs = [p for p in pcs if p["id"] != mine]
@@ -101,7 +101,7 @@ class PairMainDialog(QDialog):
 
 
 class FollowerPanel(Page):
-    """Shown on the Sync page when this computer follows another PC."""
+    """Shown on the Devices page when this computer follows another PC."""
 
     def __init__(self, win, embedded=True):
         super().__init__(win, embedded)
@@ -242,7 +242,7 @@ class FollowerPanel(Page):
         self.check_btn.setEnabled(bool(m) and not self.jobs.busy)
         get = SETTINGS["follow_get"]
         parts = [f"FLAC into {SETTINGS['library']}"] * (get in ("flac", "both")) + \
-                [f"Opus into {SETTINGS['opus']}"] * (get in ("opus", "both"))
+                [f"phone copies into {SETTINGS['opus']}"] * (get in ("opus", "both"))
         self.where.setText(" · ".join(parts) + "  (change the folders in Settings)")
         last = self.follower.state.get("last") or {}
         self.last.setText(f"Last sync {_ago(last['time'])}: {last.get('got', 0)} updated, "
@@ -291,7 +291,7 @@ class FollowerPanel(Page):
             sec = self._section(f"Removals waiting for your OK on the main PC ({len(waiting)})")
             for key in waiting:
                 root, rel = key.split(":", 1)
-                QTreeWidgetItem(sec, [_where(root, rel), "Remove everywhere", "Approve it on the main PC's Sync page"])
+                QTreeWidgetItem(sec, [_where(root, rel), "Remove everywhere", "Decide on the main PC's Devices page"])
         if files:
             sec = self._section(f"New music ({len(files)})")
             for p in files:

@@ -13,16 +13,16 @@ ROLES = [
     ("main", "Main library",
      "Your music lives here. Phones and other computers sync with this PC."),
     ("follower", "Follows another PC",
-     "Mirrors the main PC's library (FLAC, Opus or both) and sends it new music and tag edits. Most library "
+     "Mirrors the main PC's library (the songs, the phone copies or both) and sends it new music and tag edits. Most library "
      "tools are then used on the main PC."),
 ]
 
 MODES = [
     ("app", "Music Tools phone app (recommended)",
      "Install the app on the phone. Syncs both ways in the background, over Wi-Fi or a USB cable: new FLACs "
-     "from the phone go into your library, and the Opus versions come back."),
+     "from the phone go into your library, and their phone copies come back."),
     ("adb", "Without the app (adb)",
-     "Copies the Opus library onto the phone using Android's developer tools. One way only, needs USB or "
+     "Copies the phone copies onto the phone using Android's developer tools. One way only, needs USB or "
      "Wireless debugging on the phone, and you start each sync from here."),
 ]
 

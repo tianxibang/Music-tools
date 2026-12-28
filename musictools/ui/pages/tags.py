@@ -83,7 +83,7 @@ class RenameDialog(TemplateDialog):
     def __init__(self, parent, selected, all_tracks):
         super().__init__(parent, "Rename files from tags",
                          "Builds each file name from its tags. Files stay in their folder unless the pattern "
-                         "contains “/”. Opus copies and playlists are renamed to match.",
+                         "contains “/”. Phone copies and playlists are renamed to match.",
                          RENAME_PRESETS, SETTINGS["rename_template"], ["Current name", "New name"], len(selected))
         self.selected, self.all_tracks = selected, all_tracks
         self.moves = []

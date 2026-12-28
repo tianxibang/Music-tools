@@ -96,7 +96,7 @@ class OrganizePage(Page):
         self.mode_move.setChecked(True)
         form.add("Mode", hbox(self.mode_move, self.mode_copy, None, spacing=18))
         self.sort_dest = form.add("Copy to", PathPicker(placeholder="Destination folder (for Copy)"))
-        self.sort_mirror = Toggle("Move the Opus copies and update playlists too", True)
+        self.sort_mirror = Toggle("Move the phone copies and update playlists too", True)
         form.add("", self.sort_mirror, "Only applies when sorting the library folder itself, so nothing needs "
                                        "re-converting and the phone sync just moves files.")
         self.mode_copy.toggled.connect(self._sorter_mode)

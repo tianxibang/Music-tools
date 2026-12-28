@@ -367,7 +367,7 @@ class DevicesPage(Page):
     def _toggle_secure(self, on):
         if not on and QMessageBox.warning(
                 self, "Turn off pairing?", "Any device on your home network will be able to download your "
-                "Opus library and send music to it, without a code.\n\nOnly do this on a network you trust.",
+                "phone copies and send music to it, without a code.\n\nOnly do this on a network you trust.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             self.secure.blockSignals(True)
             self.secure.setChecked(True)
@@ -430,7 +430,7 @@ class DevicesPage(Page):
         with hashes.lock:
             bad = [Path(p) for p in hashes.damaged if Path(p).is_relative_to(opus_root)]
         if not bad or QMessageBox.question(
-                self, "Re-create Opus copies", f"Move {plural(len(bad), 'damaged Opus copy', 'damaged Opus copies')} "
+                self, "Make the phone copies again", f"Move {plural(len(bad), 'damaged phone copy', 'damaged phone copies')} "
                 "to the trash and convert them again?") != QMessageBox.Yes:
             return
         for p in bad:
@@ -442,7 +442,7 @@ class DevicesPage(Page):
             from ...core import pipeline
             pipeline.run(ctx, SETTINGS, ["convert", "art", "loudness"])
 
-        self.jobs.start("Re-creating Opus copies", job, log=self.log, on_done=lambda _: self._refresh())
+        self.jobs.start("Making phone copies again", job, log=self.log, on_done=lambda _: self._refresh())
 
     def _show_damage(self):
         hashes = self.server.hashes

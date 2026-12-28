@@ -348,7 +348,7 @@ def test_pipeline_from_phone(env):
     while time.time() < end and (status := c.request("GET", "pipeline"))["running"]:
         time.sleep(0.2)
     assert not status["running"] and not status["error"]
-    assert any("Pipeline finished" in line["text"] for line in status["lines"])
+    assert any("All done." in line["text"] for line in status["lines"])
     with pytest.raises(SyncError) as e:
         c.request("POST", "pipeline", {"steps": ["rm -rf"]})
     assert e.value.status == 400

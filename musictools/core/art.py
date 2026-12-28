@@ -123,6 +123,6 @@ def copy_to_opus(ctx, tracks, library, opus):
         except Exception as e:
             ctx.log(f"  {o.name}: {e}", "error")
     ctx.progress(len(pairs), len(pairs))
-    ctx.log(f"Copied cover art into {plural(copied, 'Opus file')}." if copied else "All Opus files already have cover art.",
+    ctx.log(f"Copied cover art into {plural(copied, 'phone copy', 'phone copies')}." if copied else "All phone copies already have their cover.",
             "ok")
     return copied

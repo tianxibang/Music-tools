@@ -9,8 +9,8 @@ from ..widgets import Card, FormGrid, LogPanel, button, hbox, label
 
 
 class ConvertPage(Page):
-    title = "Convert"
-    subtitle = "Turn the FLAC library into a compact Opus copy for the phone. Already converted files are skipped."
+    title = "Phone copies"
+    subtitle = "Make the small copies of your songs that go on the phone (Opus). Upkeep does this by itself; songs that have one already are skipped."
     icon = "convert"
     def __init__(self, win):
         super().__init__(win)

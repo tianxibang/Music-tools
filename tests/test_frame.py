@@ -188,7 +188,7 @@ def test_home_starts_the_pipeline(window, qapp, monkeypatch):
     ran = []
     monkeypatch.setattr(window.upkeep, "check", lambda manual=False: ran.append(manual))
     home = window.page(HomePage)
-    assert "Make phone copies" in home.update_btn.toolTip() or "Convert" in home.update_btn.toolTip()
+    assert "Make phone copies" in home.update_btn.toolTip()
     home.update_btn.click()
     assert ran == [True]
     assert window.jobs.start("Something", lambda ctx: time.sleep(0.3))

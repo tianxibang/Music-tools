@@ -6,11 +6,11 @@ from . import art, convert, library, loudness, playlists, sync
 from .util import plural
 
 STEPS = [
-    ("convert", "Convert new FLACs to Opus"),
-    ("art", "Copy cover art into Opus files"),
-    ("loudness", "Write loudness (ReplayGain / R128) tags"),
-    ("playlists", "Export playlists"),
-    ("sync", "Sync to phone"),
+    ("convert", "Make phone copies of new songs"),
+    ("art", "Copy covers into the phone copies"),
+    ("loudness", "Level the volume"),
+    ("playlists", "Update the playlists for the phone"),
+    ("sync", "Sync the phone (over a cable, without the app)"),
 ]
 
 
@@ -41,11 +41,11 @@ def run(ctx, settings, steps):
         playlists.export(ctx, lib, opus)
     if "sync" in steps and settings["phone_mode"] == "app":
         section("Sync to phone")
-        ctx.log("The phone app syncs by itself: it picks up the new Opus files on its next sync.", "ok")
+        ctx.log("The phone app syncs by itself: it picks up the new phone copies on its next sync.", "ok")
     elif "sync" in steps:
         section("Sync to phone")
         if not any(d.ready for d in sync.devices()):
-            ctx.log("No phone connected — skipping sync.", "warn")
+            ctx.log("No phone connected: the sync waits until one is.", "warn")
         else:
             plan = sync.make_plan(ctx, opus, settings["remote"], settings["keep"], settings["serial"])
             if plan is None:
@@ -64,4 +64,4 @@ def run(ctx, settings, steps):
                     settings["last_sync"] = time.time()
             settings.save()
     ctx.log("")
-    ctx.log("Pipeline finished.", "ok")
+    ctx.log("All done.", "ok")

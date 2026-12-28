@@ -41,8 +41,8 @@ class AddTracksDialog(QDialog):
 
 class PlaylistsPage(Page):
     title = "Playlists"
-    subtitle = "Build playlists from the library. They're saved as .m3u8 next to your FLACs and exported " \
-               "with Opus paths so they sync to the phone."
+    subtitle = "Build playlists from the library. They're saved as .m3u8 files in the library, and a copy that " \
+               "points at the phone copies goes to the phone."
     icon = "playlist"
     scroll = False
 
@@ -79,8 +79,8 @@ class PlaylistsPage(Page):
         up.clicked.connect(lambda: self.move(-1))
         down = button("", "ghost", "down", "Move down")
         down.clicked.connect(lambda: self.move(1))
-        export = self.lock(button("Export to Opus folder", icon="phone",
-                                  tip="Writes Opus versions of all playlists; also done by the pipeline"))
+        export = self.lock(button("Update the phone's playlists", icon="phone",
+                                  tip="Writes every playlist for the phone copies; upkeep does this by itself too"))
         export.clicked.connect(self.export)
         right.add(hbox(add, remove, up, down, None, export))
         self.add(hbox(left, right, spacing=14), 1)
