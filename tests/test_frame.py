@@ -34,6 +34,9 @@ def window(tmp_path, monkeypatch, qapp):
     from musictools.ui.main_window import MainWindow
     win = MainWindow()
     yield win
+    if win.jobs.busy:                   # a test that failed half-way: stop its job, or closing asks about it
+        win.jobs.cancel()
+        wait(qapp, lambda: not win.jobs.busy, timeout=10)
     win.close()
     SETTINGS.clear()
     SETTINGS.update(saved)

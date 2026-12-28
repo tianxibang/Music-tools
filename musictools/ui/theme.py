@@ -412,6 +412,29 @@ QPushButton#stat:focus {{ border: 2px solid {ACCENT_HI}; }}
 QPushButton#choice {{ background: {CARD}; border: 2px solid {BORDER}; border-radius: 16px; padding: 0; text-align: left; }}
 QPushButton#choice:hover {{ border-color: {ACCENT_HI}; }}
 QPushButton#choice:focus {{ border: 2px solid {ACCENT_HI}; }}
+QPushButton#choice:checked {{ border: 2px solid {ACCENT}; background: {ACCENT_SOFT}; }}
+#setup {{ background: {BG}; }}
+#setupRail {{ background: {SIDEBAR}; }}
+#setupScroll, #setupScroll > QWidget > QWidget, #setupPage {{ background: {BG}; }}
+#setupStep {{ border-radius: 10px; background: transparent; }}
+#setupStep[state="now"] {{ background: {ACCENT_SOFT}; }}
+#setupStepName {{ color: {MUTED}; background: transparent; }}
+#setupStepName[state="now"] {{ color: {TEXT}; font-weight: 600; }}
+#setupStepName[state="done"] {{ color: {TEXT}; }}
+#setupDot {{ border-radius: 12px; background: transparent; border: 1px solid {BORDER}; color: {MUTED}; font-size: {SIZE['small']}pt; font-weight: 600; }}
+#setupDot[state="now"] {{ background: {TEXT}; border-color: {TEXT}; color: {BG}; }}
+#setupDot[state="done"] {{ background: {ACCENT}; border-color: {ACCENT}; color: #ffffff; }}
+#setupTitle {{ font-size: {SIZE['display']}pt; font-weight: 700; background: transparent; }}
+#setupBig {{ font-size: {SIZE['display'] + 8}pt; font-weight: 700; background: transparent; }}
+#setupLead {{ font-size: {SIZE['heading']}pt; color: {MUTED}; background: transparent; }}
+#setupBadge {{ border-radius: 14px; background: {ACCENT_SOFT}; }}
+#setupDoneMark {{ border-radius: 36px; background: {OK_SOFT}; }}
+QProgressBar#setupProgress {{ background: {CARD}; border: 0; border-radius: 0; }}
+QProgressBar#setupProgress::chunk {{ background: {ACCENT}; border-radius: 0; }}
+QPushButton#setupNext {{ min-height: 40px; padding: 0 26px; font-weight: 600; }}
+QLabel#hint[tone="ok"] {{ color: {OK}; }}
+QLabel#hint[tone="warn"] {{ color: {WARN}; }}
+QLabel#hint[tone="error"] {{ color: {ERR}; }}
 #choiceValue {{ font-size: {SIZE['heading'] - 1}pt; font-weight: 600; background: transparent; }}
 #choiceAction {{ color: {ACCENT_HI}; font-weight: 600; background: transparent; }}
 QPushButton[kind="link"] {{ background: transparent; color: {ACCENT_HI}; padding: 2px 4px; font-weight: 600; }}

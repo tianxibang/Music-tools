@@ -71,8 +71,18 @@ def main():
     focus = KeyboardFocusOnly(app)
     app.installEventFilter(focus)
 
+    from .core.util import SETTINGS
+    answers = {}
+    if not SETTINGS["setup_done"]:
+        from .ui import setup
+        answers = setup.run_first()
+        if answers is None:             # closed: nothing saved, it asks again next time
+            return
     win = MainWindow()
     win.show()
+    if answers:
+        from .ui import setup
+        setup.after_setup(win, answers)
     sys.exit(app.exec())
 
 

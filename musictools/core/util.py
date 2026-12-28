@@ -53,6 +53,7 @@ DEFAULTS = {
     "tool_ffmpeg": "",
     "tool_adb": "",
     "watch": False,                  # (before 4.4: the Upkeep page's watch switch; auto_upkeep replaces it)
+    "setup_done": False,             # the first-run setup was gone through (or skipped)
     "auto_upkeep": True,             # phone copies, covers, levelling and playlists happen by themselves
     "new_music": "auto",             # music dropped on the window or added: auto (at once, with Undo) | ask
     "watch_sync": False,
@@ -107,7 +108,10 @@ class Settings(dict):
     def load(cls):
         s = cls(DEFAULTS)
         try:
-            s.update(json.loads(cls.path.read_text(encoding="utf-8")))
+            saved = json.loads(cls.path.read_text(encoding="utf-8"))
+            s.update(saved)
+            if "setup_done" not in saved:
+                s["setup_done"] = True      # set up before there was a setup (4.3 and older): don't ask again
         except (OSError, ValueError):
             pass
         s.validate()

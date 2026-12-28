@@ -10,7 +10,7 @@ import sys
 
 from PySide6.QtCore import QSignalBlocker, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QLineEdit,
                                QMessageBox, QSpinBox, QWidget)
 
 from ...core import update
@@ -211,7 +211,9 @@ class SettingsPage(Page):
         imp.clicked.connect(self.import_)
         reset = button("Reset all…", "danger", "undo", "Put every option on this page back to its default")
         reset.clicked.connect(self.reset_all)
-        card.add(hbox(folder, export, imp, None, reset))
+        again = button("Run setup again…", icon="sparkle", tip="Go through the first-run questions again")
+        again.clicked.connect(self.run_setup)
+        card.add(hbox(folder, export, imp, again, None, reset))
         self.advanced = card
         return card
 
@@ -247,6 +249,18 @@ class SettingsPage(Page):
             row.load()
         self.on_show()
         self.win.statusBar().showMessage("Settings saved", 2000)
+
+    def run_setup(self):
+        from ..setup import SetupWizard, after_setup
+        wiz = SetupWizard(self.win, first_run=False)
+        if wiz.exec() == QDialog.Accepted:
+            values = wiz.values()
+            was_follower = SETTINGS["role"] == "follower"
+            for key in ("library", "opus"):
+                os.makedirs(values[key], exist_ok=True)
+            self.apply(values)
+            if not was_follower:            # just became a follower: on to pairing with the main PC
+                after_setup(self.win, values)
 
     def reset_all(self):
         if QMessageBox.question(self, "Reset all settings", "Put every option on this page back to its default? "
