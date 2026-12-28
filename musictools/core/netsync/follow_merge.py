@@ -475,8 +475,7 @@ class MergeMixin:
                 continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             os.replace(src, dst)
-            if src.with_suffix(".lrc").is_file() and not dst.with_suffix(".lrc").exists():
-                os.replace(src.with_suffix(".lrc"), dst.with_suffix(".lrc"))
+            lyrics.move_sidecar(src, dst)
             synced[ch.to] = synced.pop(ch.path)
             if ch.path in self.base_tags[root]:
                 self.base_tags[root][ch.to] = self.base_tags[root].pop(ch.path)

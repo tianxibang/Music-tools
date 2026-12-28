@@ -52,8 +52,9 @@ def apply_moves(ctx, moves, copy=False, library=None, opus=None):
                 shutil.move(str(src), str(dst))
             done[src] = dst
             if copy:
-                if (side := lyrics.sidecar(src)).is_file() and not lyrics.sidecar(dst).exists():
-                    shutil.copy2(side, lyrics.sidecar(dst))
+                for side in lyrics.all_sidecars(src):
+                    if not dst.with_suffix(side.suffix).exists():
+                        shutil.copy2(side, dst.with_suffix(side.suffix))
             else:
                 lyrics.move_sidecar(src, dst)
             if mirror and not copy:

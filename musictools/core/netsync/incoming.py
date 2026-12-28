@@ -29,7 +29,7 @@ from .library import safe_join
 from .merge import song_tags
 from .security import state_dir
 
-FILE_EXTS = AUDIO_EXTS | {".lrc", ".m3u8", ".m3u"}
+FILE_EXTS = AUDIO_EXTS | {".lrc", ".mlrc", ".m3u8", ".m3u"}     # .mlrc: lyrics files from another app
 MAX_HEAD = 64 * 1024 * 1024     # tags with a big cover and word-synced lyrics
 
 
@@ -275,8 +275,7 @@ class Deletions:
                     except ValueError:
                         pass
                 for p in [path, *extra]:
-                    side = lyrics.sidecar(p)
-                    for q in (p, side):
+                    for q in (p, *lyrics.all_sidecars(p)):
                         if q.exists() and self.trash(q) is not False:
                             trashed.append(str(q))
                 _remove_empty_parents(path.parent, base)

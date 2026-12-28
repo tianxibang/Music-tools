@@ -400,8 +400,19 @@ def kind_of(text):
 # ----------------------------------------------------------------------- storage
 
 
+# Lyrics files other apps keep next to a song (.mlrc: lyrics with translations, from another player). Music Tools
+# doesn't read them, but keeps them with their song: moved, renamed, synced and copied to the phone with it.
+OTHER_SIDECARS = (".mlrc",)
+SIDECAR_EXTS = (".lrc", *OTHER_SIDECARS)
+
+
 def sidecar(path):
     return Path(path).with_suffix(".lrc")
+
+
+def all_sidecars(path):
+    """Every lyrics file of a song that exists (.lrc and the other apps' kinds)."""
+    return [p for p in (Path(path).with_suffix(e) for e in SIDECAR_EXTS) if p.is_file()]
 
 
 def read_embedded(path):
@@ -525,26 +536,27 @@ def copy_sidecars(library, opus, pairs):
     """Bring .lrc files next to library songs over to their export copies. pairs: (song, copy). Returns count."""
     n = 0
     for src, dst in pairs:
-        s = sidecar(src)
-        if not s.is_file() or not dst.exists():
+        if not dst.exists():
             continue
-        d = sidecar(dst)
-        try:
-            if d.is_file() and d.read_bytes() == s.read_bytes():
-                continue
-            shutil.copy2(s, d)
-            n += 1
-        except OSError:
-            pass
+        for s in all_sidecars(src):
+            d = dst.with_suffix(s.suffix)
+            try:
+                if d.is_file() and d.read_bytes() == s.read_bytes():
+                    continue
+                shutil.copy2(s, d)
+                n += 1
+            except OSError:
+                pass
     return n
 
 
 def move_sidecar(old, new):
-    s = sidecar(old)
-    d = sidecar(new)
-    if s.is_file() and not d.exists():
-        d.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(s), str(d))
+    """Move a song's lyrics files (.lrc and the other apps' kinds) along with it."""
+    for s in all_sidecars(old):
+        d = Path(new).with_suffix(s.suffix)
+        if not d.exists():
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(s), str(d))
 
 
 # ------------------------------------------------------------------------ LRCLIB

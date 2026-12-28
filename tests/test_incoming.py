@@ -111,3 +111,21 @@ def test_change_logs_are_shared(two):
     assert [(e["kind"], e["path"], e["time"]) for e in log] == [("edit", "Band-One.flac", 5)]
     assert log[0]["device"] != "" and c.log(since=5) == [e for e in c.log() if e["time"] > 5]
     assert {e["state"] for e in c.log()} == {"sent", "fetched"}   # the first sync's downloads, from the laptop
+
+
+def test_lyrics_files_from_other_apps_are_accepted_and_move_with_their_song(tmp_path):
+    """.mlrc files (lyrics with translations, from another player) sync and move like .lrc files."""
+    import hashlib
+    import io
+    from musictools.core import lyrics
+    library, opus = tmp_path / "lib", tmp_path / "opus"
+    library.mkdir()
+    opus.mkdir()
+    data = b"[x-mlrc:2]\nHello\n[x-translated:0:Hallo]\n"
+    from musictools.core.netsync import incoming
+    incoming.receive_file("library", "A - Song.mlrc", io.BytesIO(data), len(data), hashlib.sha256(data).hexdigest(),
+                          "", library, opus)
+    assert (library / "A - Song.mlrc").read_bytes() == data
+    (library / "A - Song.flac").write_bytes(b"x")
+    lyrics.move_sidecar(library / "A - Song.flac", library / "B" / "A - Song.flac")
+    assert (library / "B" / "A - Song.mlrc").read_bytes() == data and not (library / "A - Song.mlrc").exists()
