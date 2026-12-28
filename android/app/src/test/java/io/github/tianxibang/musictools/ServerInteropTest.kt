@@ -82,7 +82,7 @@ class ServerInteropTest {
             Thread.sleep(300)
             status = client.pipeline()
         }
-        assertTrue(status.lines.joinToString { it.text }, status.lines.any { "Pipeline finished" in it.text })
+        assertTrue(status.lines.joinToString { it.text }, status.lines.any { "All done." in it.text })
         client.unpair()
         assertTrue(runCatching { client.manifest() }.exceptionOrNull().let { it is SyncException && it.status == 401 })
     }
