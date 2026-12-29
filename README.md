@@ -1,10 +1,10 @@
 # Music Tools
 
-Keep a lossless FLAC library on your PC and an Opus copy of it on your Android phone and your other computers,
-in sync both ways.
+Keep a lossless FLAC library on your PC and small copies of it (Opus) on your Android phone and your other
+computers, in sync both ways.
 
-- **Desktop app** (Windows, Linux): convert, tag, check and organize the FLAC library, and serve it to your phone
-  and your other computers.
+- **Desktop app** (Windows, Linux): tag, check and organize the FLAC library, write and sync lyrics, and serve it
+  to your phone and your other computers. Phone copies, covers and volume levelling happen by themselves.
 - **Phone app** (Android): mirrors the library as Opus over Wi-Fi or a USB cable, sends FLACs you got on the go
   back to the PC, and lets you manage playlists, choose what to sync and run the PC's tools from the phone.
 
@@ -13,7 +13,7 @@ converted, and comes back as Opus; the phone's FLAC is removed once the Opus has
 desktop can follow the main PC the same way, with its own FLAC and/or Opus copy.
 
 <p align="center">
-  <img src="assets/screenshots/desktop-phone.png" alt="The desktop app's Sync page" width="68%">
+  <img src="assets/screenshots/desktop-home.png" alt="The desktop app's Home page" width="68%">
   <img src="assets/screenshots/phone-sync.png" alt="The phone app's Sync tab" width="22%">
 </p>
 
@@ -34,9 +34,10 @@ After that, both apps tell you about new versions and update themselves after as
 
 ## Getting started
 
-1. Open the desktop app, set your FLAC library and Opus export folders in **Settings**.
-2. Go to **Sync**, choose **Music Tools phone app**, and turn on **Turn on sync with the phone app**.
-3. Click **Pair a device…** and scan the QR code with the phone app (or tap the PC in its list and type the code).
+1. Open the desktop app. A short setup asks for your folders, what this computer is, how your phone syncs and
+   how it should look (all of it can be changed later in **Settings**).
+2. Go to **Devices** and click **Add a device**, then **A phone**.
+3. Scan the QR code with the phone app (or tap the PC in its list and type the code).
 
 That's it: the phone syncs about every 30 minutes on Wi-Fi, or whenever you tap **Sync now**.
 
@@ -44,21 +45,35 @@ Got a second computer? Install Music Tools there too and see [Other computers](#
 
 ## Desktop app
 
-<p align="center"><img src="assets/screenshots/desktop-tags.png" alt="The tag editor" width="80%"></p>
+<p align="center"><img src="assets/screenshots/desktop-library.png" alt="The Library page" width="80%"></p>
 
 | Page | What it does |
 |---|---|
-| Dashboard | Library stats, phone status, watch folder, **one-click pipeline** (convert → cover art → loudness → playlists → sync) |
-| Convert | Library → Opus in parallel: FLACs, and anything phones play badly (Dolby Atmos / E-AC-3 `.m4a`, WMA, ALAC, multichannel, very high-bitrate lossy files); small MP3/AAC files are copied as they are. Skips finished files, finds orphaned files |
-| Import | Merge music from another drive or folder: adds new songs, replaces worse copies with better ones, skips what you have |
-| Sync | Whether this PC is the **main library** or **follows another PC**, and how the phone syncs: with the **phone app** (two-way, background, Wi-Fi or USB), or **without the app** (one-way copy over adb) |
-| Tag editor | Searchable table, bulk-edit tags and covers, rename files from tags, tags from file names. Edits carry over to the Opus copies |
+| Home | Your library at a glance, what needs you (each with its button), recently added, how complete the library is, storage and devices. **Bring up to date** and **Add music…** |
+| Library | Every song, by album, artist, what needs attention or recently added, with a side panel for tags, lyrics, the cover and the file. Edits many songs at once, renames files from tags and reads tags from file names; changes carry over to the phone copies |
 | Lyrics | Write lyrics, find them online (LRCLIB, also for many songs at once) and sync them line by line or word by word, with duets and ad-libs |
-| Health check | Missing tags or art, duplicates, corrupt files, FLACs made from MP3s (spectrum check) |
-| Art & loudness | Fetch missing covers (MusicBrainz), copy covers into Opus, ReplayGain/R128 loudness tags |
-| Playlists | `.m3u8` playlists stored in `<library>/Playlists`, exported with Opus paths so they sync to the phone |
-| Organize | Folder info (size, play time, artists, genres, decades, quality), tag-based sorter, flatten |
-| Settings | Every option in one place, with a search box: folders, which formats get converted, Health check limits, loudness target, lyrics, updates, external programs… Each shows its default and can be reset; export and import move your settings to another computer |
+| Playlists | `.m3u8` playlists stored in `<library>/Playlists`, with a copy for the phone so they sync |
+| Health check | Missing tags or art, duplicates, damaged files, FLACs made from MP3s (spectrum check), broken or outdated phone copies |
+| Organize | Folder info (size, play time, artists, genres, decades, quality), tag-based sorter, flatten, each with a review of what will move |
+| Devices | A card for each phone and computer: how it's doing, its last sync and check, and what it asks you to decide. **Add a device** pairs a new one |
+| Settings | Every option in one place, with a search box: look, folders, phone-copy quality and formats, automation, Health check limits, lyrics, updates, external programs, and under **Advanced** this computer's role, the sync server and the cable sync. Each shows its default and can be reset; export and import move your settings to another computer |
+
+**Ctrl K** finds any page, action, setting or song. Import from a drive, making phone copies by hand and covers &
+volume are there too, for when you want them.
+
+### It looks after itself
+
+When songs arrive in the library or change, Music Tools makes their phone copies (Opus; anything phones play badly,
+like Dolby Atmos `.m4a`, WMA or multichannel files, is converted too, while small MP3/AAC files are copied as they
+are), copies the covers in, levels the volume (ReplayGain) and updates the playlists, then tells you what it did.
+Drop songs or folders on the window, or use **Add music…**, and they're added straight away. Choose the steps, or
+switch it off, in **Settings › Automation**.
+
+### Undo
+
+Every change can be taken back: tag, cover and lyrics edits, renames, sorting and removals, also after a restart.
+A note offers **Undo** right after the change, **Ctrl+Z** takes back the last one, and **Activity** lists the
+recent ones. Removed files come back out of the trash (or the Windows Recycle Bin).
 
 ### Updates
 
@@ -93,11 +108,11 @@ Pick a song, then type or paste its lyrics in **Text** (or press **Find online�
 
 Lyrics are saved as LRC **in the music file**, **in a .lrc file next to it**, or **both**: Enhanced LRC for word
 timings, `v1:`/`v2:` for singers and `[bg: …]` lines for ad-libs, which most players show and the others simply
-skip. They go along to the Opus copies, the phone and your other computers; lyrics you edit on a computer that
+skip. They go along to the phone copies, the phone and your other computers; lyrics you edit on a computer that
 follows the main PC are sent to it like tag edits.
 
 **Many songs at once**: **Find for many songs…** looks up the songs in the list (filter it first, e.g. *Without
-lyrics*) and saves the sure matches straight away. The **Added online** tab lists what happened to each song, to
+lyrics*) and saves the sure matches straight away. The **Found online** tab lists what happened to each song, to
 check it: open it in the editor, use a match that wasn't sure, or **Undo**, which puts back the lyrics from before
 (replaced lyrics are backed up as .lrc files first). **Lyrics files…** moves lyrics out of the music files into
 .lrc files, or the other way round.
@@ -108,7 +123,7 @@ check it: open it in the editor, use a match that wasn't sure, or **Undo**, whic
 lists each song once with all its files, labelled **Best copy (kept)**, **Copy** or **Other version: live, demo,
 acoustic, remix, …**. Only the extra copies are ticked; other versions are kept unless you tick them. Songs that
 are probably, but not certainly, the same appear as **possible duplicates** for you to check. Removed files go to
-the trash together with their Opus copies and are taken out of your playlists, so they leave the phone too.
+the trash together with their phone copies and are taken out of your playlists, so they leave the phone too.
 
 ### Importing from a drive
 
@@ -129,21 +144,20 @@ read: files are copied and every copy is verified.
 
 ### Other computers
 
-A laptop or second desktop can **follow** the main PC: on its **Sync** page, choose **Follows another PC** and pair
-with the main PC (**Pair a device…** there). It then
+A laptop or second desktop can **follow** the main PC: choose **Follows another PC** in the first-run setup (or in
+**Settings › Advanced**) and pair it with the main PC (on the main PC: **Devices › Add a device › Another
+computer**). It then
 
-- **mirrors** the main PC's FLAC library, its Opus versions, or both, every 30 minutes while Music Tools is open
-  (or with **Sync now**), and removes what the main PC removed. Only files a sync put there are ever removed, and
-  big removals ask first;
-- **sends changes back**: music dropped into its **New music** folder and tag edits made in its tag editor wait
-  in an outbox (files leave the folder once the main PC has them). Tick what to send, or let it send
-  automatically. The main PC files new music like an import (duplicates skipped, better copies upgrade worse
-  ones) and passes everything on to all devices;
-- **handles conflicts**: if the main PC changed the same tag in the meantime, nothing is overwritten. You choose
-  **Keep mine** or **Use the main PC's**.
-
-On a follower, tools that change files (Convert, Import, Organize, Art & loudness, Playlists, removing duplicates,
-renaming) are used on the main PC instead, so there's always one version of the truth.
+- **keeps its own copy** of the main PC's songs, the phone copies, or both, and every tool works on it: tags,
+  lyrics, imports, sorting, phone copies, playlists;
+- **merges both ways, like git**: each sync compares what changed here and on the main PC since the last one.
+  Changes that don't clash are combined (a new title here, a new genre there); songs are recognised by their
+  audio, so moves and renames follow along. Nothing is sent until you press **Send changes**, unless it sends by
+  itself;
+- **asks about conflicts**: when the same song changed on both sides in a way that doesn't combine, you compare
+  them and choose, or let a setting decide (the main PC wins, or the newest change);
+- **never removes on its own**: a song removed on a follower waits for your OK on the main PC's Home and Devices
+  pages, and every computer keeps a history of what changed.
 
 ## Phone app
 
@@ -190,13 +204,13 @@ cable first. Automatic syncs need a network, so with only a cable, tap **Sync no
 - Connections from outside your local network are always refused. Paths from the phone are checked: downloads
   stay inside the Opus export, uploads only reach the library through the PC's inbox (FLAC only, checksum
   verified, filed by the PC itself), and playlist edits stay in the Playlists folder.
-- Each device has its own key, stored on the PC only as a hash. **Remove** on the Sync page cuts it off at once.
+- Each device has its own key, stored on the PC only as a hash. **Unpair** on its card on the Devices page cuts it off at once.
 
 Found a security problem? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ### Without the app
 
-Choose **Without the app (adb)** on the Sync page to copy the Opus library to the phone with Android's developer
+Choose **Without the app (adb)** in **Settings › Advanced** (or **Add a device › A phone without the app**) to copy the phone copies to the phone with Android's developer
 tools instead: one-way, over USB or Wireless debugging, started from the PC, with a preview before anything changes.
 
 ### Headless server

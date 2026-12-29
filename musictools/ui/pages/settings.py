@@ -8,14 +8,14 @@ import json
 import os
 import sys
 
-from PySide6.QtCore import QSignalBlocker, Qt, QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QLineEdit,
-                               QMessageBox, QSpinBox, QWidget)
+                               QHBoxLayout, QMessageBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from ...core import update
 from ...core.options import BY_KEY, OPTIONS, SECTIONS
-from ...core.util import APP_NAME, APP_VERSION, DEFAULTS, SETTINGS, find_tool, plural
+from ...core.util import DEFAULTS, SETTINGS, find_tool, plural
 from .. import theme
 from ..main_window import Page
 from ..update_dialog import KIND_NAMES, check_now
@@ -186,8 +186,51 @@ class SettingsPage(Page):
             self.cards.append((card, rows))
             self.add(card)
         self.add(self._advanced())
+        # Advanced: the connection settings, run by the Devices page and shown here (add_connection)
+        self.adv_head = label("Advanced", "sectionHead")
+        self.adv_hint = label("This computer's role, how the phone syncs, the sync server, USB and the firewall. "
+                              "You only need these when something doesn't connect.", "hint", wrap=True)
+        self.add(self.adv_head)
+        self.add(self.adv_hint)
+        self.adv_box = QWidget()
+        self.adv_lay = QVBoxLayout(self.adv_box)
+        self.adv_lay.setContentsMargins(0, 0, 0, 0)
+        self.adv_lay.setSpacing(16)
+        self.add(self.adv_box)
         self.body.addStretch(1)
+        self._header_button()
         self.on_show()
+
+    def _header_button(self):
+        header = self.body.itemAt(0).widget()
+        self.body.removeWidget(header)
+        about = button("About", "ghost", "music", "Version, updates, licence and credits")
+        about.clicked.connect(self._about)
+        top = QHBoxLayout()
+        top.addWidget(header, 1)
+        top.addWidget(about, 0, Qt.AlignBottom)
+        self.body.insertLayout(0, top)
+
+    def _about(self):
+        from .about import AboutPage
+        self.win.go(AboutPage)
+
+    def add_connection(self, widget):
+        """Show the Devices page's connection settings under Advanced (it keeps running them)."""
+        self.adv_lay.addWidget(widget)
+        widget.show()                   # after it has its new parent: a reparent hides a widget again
+
+    def show_advanced(self, target=None):
+        """Open Settings at Advanced (or at one card in it)."""
+        self.search.clear()
+        self.win.go(SettingsPage)
+        QTimer.singleShot(0, lambda: self._scroll_to(target or self.adv_head))
+
+    def _scroll_to(self, w):
+        area = self.findChild(QScrollArea)
+        if area is not None:
+            y = w.mapTo(area.widget(), w.rect().topLeft()).y()
+            area.verticalScrollBar().setValue(max(0, y - 20))
 
     def _updates(self, card):
         card.add(label(f"New versions come from GitHub; you see what's new and choose when to install. This copy is "
@@ -202,7 +245,7 @@ class SettingsPage(Page):
         card.add(label(INSTALL_HINTS.get(sys.platform if sys.platform == "win32" else "linux"), "hint", wrap=True))
 
     def _advanced(self):
-        card = Card(f"{APP_NAME} {APP_VERSION}", f"Settings file: {SETTINGS.path}", icon="settings")
+        card = Card("Your settings", f"Saved in {SETTINGS.path}", icon="settings")
         folder = button("Open folder", icon="folder")
         folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(SETTINGS.path.parent))))
         export = button("Export…", icon="up", tip="Save your settings to a file, e.g. for another computer")
@@ -323,6 +366,10 @@ class SettingsPage(Page):
                     r.setVisible(True)
             card.setVisible(not words or shown > 0 or match_card)
         self.advanced.setVisible(not words)
+        adv = bool(words) and all(w in "advanced connection role server port firewall usb adb follower main pc phone "
+                                       "wifi pairing" for w in words)
+        for w in (self.adv_head, self.adv_hint, self.adv_box):
+            w.setVisible(not words or adv)
 
     def on_show(self):
         parts = []

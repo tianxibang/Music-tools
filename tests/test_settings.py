@@ -70,6 +70,7 @@ def window(tmp_path, monkeypatch, qapp):
     win = MainWindow()
     yield win
     win.close()
+    _delete(win)
     SETTINGS.clear()
     SETTINGS.update(saved)
 
@@ -122,3 +123,10 @@ def test_export_and_import(window, tmp_path, monkeypatch):
     page.import_()
     assert SETTINGS["bitrate"] == 96 and SETTINGS["lossy_folder"] == "MP3s"
     assert SETTINGS["serial"] != "stolen"  # only options, never what the app remembers
+
+
+def _delete(win):
+    """Really delete a test window: closed ones that stay alive pile up, and each theme change restyles them all."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    win.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)

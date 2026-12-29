@@ -409,6 +409,7 @@ QPushButton#stat:focus {{ border: 2px solid {ACCENT_HI}; }}
 #okText {{ color: {OK}; font-weight: 600; }}
 #warnText {{ color: {WARN}; }}
 #dialogTitle {{ font-size: {SIZE['heading']}pt; font-weight: 700; }}
+#sectionHead {{ font-size: {SIZE['title'] - 4}pt; font-weight: 700; margin-top: 18px; }}
 QPushButton#choice {{ background: {CARD}; border: 2px solid {BORDER}; border-radius: 16px; padding: 0; text-align: left; }}
 QPushButton#choice:hover {{ border-color: {ACCENT_HI}; }}
 QPushButton#choice:focus {{ border: 2px solid {ACCENT_HI}; }}

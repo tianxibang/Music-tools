@@ -2,6 +2,62 @@
 
 Downloads for every version are on the [Releases](https://github.com/tianxibang/Music-tools/releases) page.
 
+## 4.4: A new look, and a library that looks after itself (2026-12-28)
+
+### A new look
+- **Redesigned from top to bottom:** one calm layout on every page, the Inter typeface on Windows and Linux,
+  and a new icon. **Dark, light or the system's** theme, in a **violet, coral or teal** accent
+  (Settings › Appearance), and both follow along while the app runs.
+- **A sidebar that folds** down to icons (Ctrl B), with the pages grouped by what they're for.
+- **Ctrl K** finds any page, action, setting or song.
+- **The Activity bar** under every page shows what's running, how the last job went, and a panel with earlier
+  jobs, their full logs and your recent changes. **Cancel** stops at once, also in the middle of a file.
+- **Plain words:** "phone copies" instead of Opus, "level the volume" instead of ReplayGain, and the Sync page
+  is now **Devices**.
+
+### First start
+- **A short setup** on a new install: the look, what this computer is (the main library, following another PC,
+  or on its own), your folders, the phone copies' quality, how your phone syncs, how much happens by itself,
+  and whether ffmpeg and the other helpers are there. A follower goes straight on to pairing. Existing installs
+  skip it; **Settings › Run setup again** goes through it any time.
+
+### Pages
+- **Home:** your library at a glance, cards for what needs you (each with its button), recently added
+  covers, how complete the library is, storage and your devices.
+- **Library** replaces the tag editor: every song, with views for albums, artists, songs that need attention
+  and recently added, and a side panel for tags, lyrics, the cover and the file. It saves as you type and
+  still edits many songs at once.
+- **Lyrics** has its own page: a song column showing how far each song's lyrics are, the lyrics found online
+  in their own tab, and the editor, preview and player together. Click a line to jump there; long lines wrap
+  in the preview, and ad-libs stay until they're sung.
+- **Devices:** a card for each phone and computer (how it's doing, its songs, last sync and check, removal
+  requests with Remove and Keep), and **Add a device** walks you through pairing with a code or a QR code.
+  The connection settings moved to **Settings › Advanced**.
+- **About:** the version, updates, the licence, and the software Music Tools is made with.
+
+### It looks after itself
+- **Automatic upkeep:** when songs arrive or change, the phone copies are made, covers copied in, the volume
+  levelled and the playlists updated, without being asked. A note says what was done. Choose the steps or
+  switch it off in Settings › Automation; **Bring up to date** on Home does it right away. The Upkeep,
+  Convert and Art & loudness pages left the sidebar (Ctrl K still opens them).
+- **Drop music on the window** (or use **Add music…**) and it's added at once, with Undo, or after a look at
+  what would be added, if you prefer.
+
+### Undo everything
+- **Every change can be undone:** tag, cover and lyrics edits, renames, sorting, flattening and removals,
+  also after a restart. A note offers **Undo**, **Ctrl+Z** takes back the last change, and Activity lists the
+  recent ones. Removed files come back out of the trash (or the Windows Recycle Bin).
+- **A Review sheet** replaces the dry-run switches: Sort, Flatten and cleaning up leftover phone copies show
+  what will happen, and you untick what you don't want.
+
+### Fixes and smaller things
+- **Duplicates** now include the same song in two formats (Song.flac and Song.m4a), with or without tags,
+  and Home warns when two songs would share one phone copy (the phone only gets one of them).
+- The length of FLAC audio inside an .m4a file is read correctly.
+- **.mlrc lyrics files** (with translations, made by other players) sync, move and are copied to the phone
+  with their song, like .lrc files.
+- Settings with many choices fit on the page.
+
 ## 4.3: Computers that work on their own (2026-12-25)
 
 ### Follower computers work on their own and merge with the main PC

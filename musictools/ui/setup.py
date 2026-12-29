@@ -535,10 +535,13 @@ class SetupWizard(QDialog):
         super().reject()
 
     def done(self, result):
-        try:                                # closed: no more restyling for this window
-            theme._notifier().changed.disconnect(self._restyle)
-        except (RuntimeError, TypeError):
-            pass
+        for signal, slot in ((theme._notifier().changed, self._restyle), (self._counted.done, self._show_count)):
+            try:                            # closed: no more restyling or folder counts for this window
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        for anim in (self.bar_anim, self.fade_anim):
+            anim.stop()
         super().done(result)
 
     def _preview(self, mode=None, accent=None):

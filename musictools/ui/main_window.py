@@ -160,12 +160,15 @@ class MainWindow(QMainWindow):
         from ..core.netsync.follow import Follower
         self.follower = Follower(SETTINGS)
 
-        from .pages import (convert, enhance, health, home, importer, library, lyrics, organize, phone,
+        from .pages import (about, convert, enhance, health, home, importer, library, lyrics, organize, phone,
                             playlists, settings)
         self.pages = [home.HomePage(self), convert.ConvertPage(self), importer.ImportPage(self),
                       phone.PhonePage(self), library.LibraryPage(self), lyrics.LyricsPage(self), health.HealthPage(self),
                       enhance.EnhancePage(self), playlists.PlaylistsPage(self), organize.OrganizePage(self),
-                      settings.SettingsPage(self)]
+                      settings.SettingsPage(self), about.AboutPage(self)]
+        # Devices runs the connection settings (role, phone mode, sync server, cable sync); they're shown in
+        # Settings › Advanced, since you only need them when something doesn't connect
+        self.page(settings.SettingsPage).add_connection(self.page(phone.PhonePage).connection)
 
         root = QWidget()
         lay = QHBoxLayout(root)
@@ -301,6 +304,12 @@ class MainWindow(QMainWindow):
         act("Find lyrics for many songs…", LyricsPage, "find_many", "mic", "lyrics bulk lrclib")
         act("Fetch missing covers", EnhancePage, "fetch", "image", "cover art")
         act("Check for updates", SettingsPage, "check_updates", "refresh", "update version")
+        from .pages.about import AboutPage
+        out.append({"group": "Go to", "title": "About Music Tools", "icon": "music",
+                    "keywords": "about version licence credits help", "run": lambda: self.go(AboutPage)})
+        out.append({"group": "Go to", "title": "Connection settings", "icon": "wifi",
+                    "keywords": "advanced role server port firewall usb adb follower main pc",
+                    "run": lambda: self.page(SettingsPage).show_advanced()})
         for mode, title in (("system", "Same theme as the system"), ("dark", "Dark theme"), ("light", "Light theme")):
             out.append({"group": "Appearance", "title": title, "icon": "eye", "keywords": "theme mode appearance",
                         "run": lambda m=mode: self.set_appearance(theme=m)})

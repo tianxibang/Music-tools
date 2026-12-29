@@ -47,10 +47,14 @@ def qapp_():
 
 
 def _close(w):
+    """Close and delete a test wizard the way Qt does it (deleteLater), not abruptly: a widget deleted behind
+    Qt's back can crash the next restyle."""
     import shiboken6
+    from PySide6.QtCore import QCoreApplication, QEvent
     if shiboken6.isValid(w):
         w.done(0)
-        shiboken6.delete(w)
+        w.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 def _pick(choices, value):

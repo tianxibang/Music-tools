@@ -38,6 +38,7 @@ def window(tmp_path, monkeypatch, qapp):
         win.jobs.cancel()
         wait(qapp, lambda: not win.jobs.busy, timeout=10)
     win.close()
+    _delete(win)
     SETTINGS.clear()
     SETTINGS.update(saved)
 
@@ -74,7 +75,7 @@ def test_palette_finds_pages_actions_and_settings(window, qapp):
     entries = window.palette_entries()
     titles = {e["title"] for e in entries}
     for page in window.pages:
-        assert page.title in titles
+        assert page.title in titles or f"{page.title} Music Tools" in titles     # About: "About Music Tools"
     assert {"Bring everything up to date", "Check every song now", "Accent colour: Teal"} <= titles
     assert all(callable(e["run"]) for e in entries)
 
@@ -500,3 +501,42 @@ def test_review_sheet_ticks_and_counts(window, qapp):
     sheet._tick_all(False)
     assert not sheet.go.isEnabled()
     sheet.reject()
+
+
+def test_about_and_the_connection_settings_in_settings(window, qapp):
+    from musictools.core.util import APP_VERSION
+    from musictools.ui.pages.about import AboutPage
+    from musictools.ui.pages.phone import PhonePage
+    from musictools.ui.pages.settings import SettingsPage
+    about = window.go(AboutPage)
+    assert APP_VERSION in about.version.text()
+    titles = {e["title"] for e in window.palette_entries()}
+    assert {"About Music Tools", "Connection settings"} <= titles
+    assert "About" not in [b.text() for b in window.sidebar.buttons.values()]      # not in the sidebar
+    devices, settings = window.page(PhonePage), window.page(SettingsPage)
+    assert settings.isAncestorOf(devices.connection)                  # run by Devices, shown in Settings
+    window.go(PhonePage)
+    devices.conn_btn.click()
+    assert window.stack.currentWidget() is settings and not devices.connection.isHidden()
+    settings.search.setText("firewall")
+    assert not settings.adv_box.isHidden()
+    settings.search.setText("bitrate")
+    assert settings.adv_box.isHidden()
+    settings.search.clear()
+
+
+def test_the_icon_files_are_the_app_mark():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "assets"
+    from musictools.ui.icons import app_icon_svg
+    assert (root / "icon.svg").read_text(encoding="utf-8") == app_icon_svg()
+    ico = (root / "icon.ico").read_bytes()
+    assert ico[:4] == b"\0\0\1\0" and int.from_bytes(ico[4:6], "little") == 7      # 16 to 256 px
+    assert (root / "icon.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def _delete(win):
+    """Really delete a test window: closed ones that stay alive pile up, and each theme change restyles them all."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    win.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)

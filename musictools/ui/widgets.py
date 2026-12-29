@@ -394,6 +394,11 @@ class LogPanel(QWidget):
         jobs.cancelling.connect(self._cancelling)
         self._mine = False
 
+    def hide_until_used(self):
+        """Stay out of sight until something is written (or a job of this page runs)."""
+        self.hide()
+        self.view.textChanged.connect(lambda: self.show() if self.view.document().characterCount() > 1 else None)
+
     def _cancelling(self):
         if self._mine:
             self.cancel_btn.setEnabled(False)

@@ -1,6 +1,5 @@
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QMessageBox, QRadioButton, QScrollArea,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QMessageBox, QRadioButton, QVBoxLayout, QWidget)
 
 from ...core.util import SETTINGS
 from ..main_window import Page
@@ -83,13 +82,11 @@ class PhonePage(Page):
         al.addLayout(hbox(sync, preview, setup, None))
         al.addStretch(1)
 
-        # --- Connection: folded away, you only need it when something doesn't connect
-        self.conn_btn = button("Connection", "ghost")
-        self.conn_btn.setCheckable(True)
-        self.conn_btn.toggled.connect(self.show_connection)
-        self.conn_hint = label("This computer's role, how the phone syncs, the sync server, USB and the firewall. "
-                               "You only need them if something doesn't connect.", "hint", wrap=True)
-        self.add(hbox(self.conn_btn, self.conn_hint, spacing=12))
+        # --- Connection: run here, shown in Settings › Advanced (you only need it when something doesn't connect)
+        self.conn_btn = button("Connection settings…", "link")
+        self.conn_btn.setToolTip("This computer's role, how the phone syncs, the sync server, USB and the firewall")
+        self.conn_btn.clicked.connect(lambda: self.show_connection())
+        self.add(hbox(self.conn_btn, None))
         self.connection = QWidget()
         box = QVBoxLayout(self.connection)
         box.setContentsMargins(0, 0, 0, 0)
@@ -106,34 +103,20 @@ class PhonePage(Page):
         self.adb = SyncPage(win, embedded=True)
         box.addWidget(self.adb)
         box.addWidget(self.app.log)
+        self.app.log.hide_until_used()       # the Activity panel shows the jobs; these only the server's notes
+        self.adb.log.hide_until_used()
         sync.clicked.connect(lambda: self.adb.run(False))
         preview.clicked.connect(lambda: self.adb.run(True))
-        self.connection.hide()
-        self.add(self.connection)
         self.body.addStretch(1)
         self._show_mode()
         self._show_role()
-        self._icon_chevron()
         self.app.bridge.changed.connect(self._update_dashboard)
 
     def show_connection(self, on=True, scroll_to=None):
-        if self.conn_btn.isChecked() != on:
-            self.conn_btn.setChecked(on)        # comes back here through toggled
-            return
-        self.connection.setVisible(on)
-        self._icon_chevron()
+        """Open the connection settings (in Settings › Advanced), at one card of them if given."""
         if on:
-            target = scroll_to or self.connection
-            QTimer.singleShot(0, lambda: self._scroll_to(target))
-
-    def _scroll_to(self, w):
-        area = self.findChild(QScrollArea)
-        if area:
-            area.ensureWidgetVisible(w, 0, 40)
-
-    def _icon_chevron(self):
-        from .. import icons
-        self.conn_btn.setIcon(icons.themed("chev_down" if self.conn_btn.isChecked() else "chev_right", "MUTED", None, 14))
+            from .settings import SettingsPage
+            self.win.page(SettingsPage).show_advanced(scroll_to)
 
     def add_device(self):
         from .device_cards import AddDeviceDialog

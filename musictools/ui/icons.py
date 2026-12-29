@@ -96,13 +96,16 @@ def icon(name, color, active=None, size=18):
 
 
 def app_icon_svg(top="#a07bf8", bottom="#6d3be0"):
+    """The app mark: five rounded bars standing on one line, an equalizer whose tops spell an M."""
+    bars = "".join(f'<rect x="{x - 12}" y="{192 - h}" width="24" height="{h}" rx="12" fill="#fff"/>'
+                   for x, h in ((62, 132), (96, 96), (128, 64), (160, 96), (194, 132)))
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">'
             '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
-            f'<stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient></defs>'
-            '<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#g)"/>'
-            '<g fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">'
-            '<path d="M100 178V74l88-16v104"/></g>'
-            '<circle cx="78" cy="180" r="24" fill="#fff"/><circle cx="166" cy="164" r="24" fill="#fff"/></svg>')
+            f'<stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient>'
+            '<radialGradient id="h" cx=".3" cy=".2" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".22"/>'
+            '<stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>'
+            '<rect x="8" y="8" width="240" height="240" rx="60" fill="url(#g)"/>'
+            '<rect x="8" y="8" width="240" height="240" rx="60" fill="url(#h)"/>' + bars + '</svg>')
 
 
 def logo(size=34):
