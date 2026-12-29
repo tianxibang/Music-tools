@@ -525,7 +525,7 @@ def test_about_and_the_connection_settings_in_settings(window, qapp):
     settings.search.clear()
 
 
-def test_the_icon_files_are_the_app_mark():
+def test_the_icon_files_are_the_app_mark(qapp):    # qapp: skips on a runner without Qt's graphics libraries
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent / "assets"
     from musictools.ui.icons import app_icon_svg
